@@ -19,7 +19,7 @@ This document is for developers who run or change llm_osint. You must know Pytho
 | Package version | 0.0.1 |
 | Tested with | Python 3.13 |
 | Main dependencies | langchain 0.3 (below 1.0), langchain-openai, langchain-community, requests, beautifulsoup4 |
-| Paid services | OpenAI, Serper or Keenable, ScrapingBee |
+| Paid services | OpenAI, Serper or Keenable, ScrapingBee. Jina Reader is optional (free with a low rate limit). |
 
 ## Privacy and data protection
 
@@ -31,7 +31,7 @@ This document is for developers who run or change llm_osint. You must know Pytho
 
 > **NOTICE**
 > **Personal data stays on your disk**
-> llm_osint keeps all collected facts in the cache database. The facts have no expiry date. The command `clear` does not delete them. All persons with access to the disk can read the facts. This access can cause a breach of privacy law.
+> llm_osint keeps all collected facts and the text of all pages that it read in the cache database. The facts and the page text have no expiry date. The command `clear` does not delete them. All persons with access to the disk can read the facts. This access can cause a breach of privacy law.
 > - To delete all stored facts, delete the file `cache.sqlite3` in the cache folder.
 
 > **NOTICE**
@@ -64,6 +64,8 @@ Procedure:
 
 3. Optional: To search with [Keenable](https://docs.keenable.ai) and not with Serper, set `LLM_OSINT_SEARCH_PROVIDER=keenable` and `KEENABLE_API_KEY=`.
 4. Optional: To keep the cache in a different folder, set `LLM_OSINT_CACHE_DIR=`.
+5. Optional: To get a higher rate limit at Jina Reader, set `JINA_API_KEY=`. Without a key, Jina Reader accepts 20 requests per minute. With a free key, it accepts 500 requests per minute.
+6. Optional: To change the page fetchers, set `LLM_OSINT_FETCHERS`. The default is `jina,scrapingbee`. To use only ScrapingBee, set `LLM_OSINT_FETCHERS=scrapingbee`.
 
 Result: `python examples/person_lookup.py --help` shows the options.
 
@@ -106,6 +108,7 @@ With `--ask`, the script also shows the answer. The answer cites the source URLs
 | `--max-iterations N` | 30 | Maximum number of tool calls for each web agent. |
 | `--max-age DAYS` | 30 | Use the stored facts if the last run is newer than this number of days. |
 | `--refresh` | off | Search again, and add the new facts to the stored facts. |
+| `--passages N` | 12 | Number of page passages that `--ask` gets for the question. `0` uses only the verified facts. |
 | `--no-cache` | off | Do not read or write the API cache in this run. |
 
 To decrease the API cost, decrease `--topics`, `--rounds` and `--max-iterations`.
@@ -390,12 +393,19 @@ The tool `read_link` reads any link. Thus llm_osint needs no special tool for ea
 
 The first version sent a request with `requests.get()` and gave the raw HTML to the web agent. This had two problems:
 
-1. Some websites, for example LinkedIn, block bots or need JavaScript. Thus `read_link` uses ScrapingBee, a paid scraping service. ScrapingBee gets past most bot detection and runs JavaScript.
+1. Some websites, for example LinkedIn, block bots or need JavaScript. Thus `read_link` uses fetch services that run JavaScript.
 2. The raw HTML is too long for the web agent and costs too many tokens. Thus `read_link` divides the page into chunks and extracts facts.
+
+`read_link` tries the fetchers in the order of `LLM_OSINT_FETCHERS`:
+
+1. [Jina Reader](https://jina.ai/reader) (`jina`) gives the page as Markdown. Markdown has no tags, scripts or styles. Thus a page has fewer tokens and fewer chunks. Jina Reader also reads PDF files.
+2. ScrapingBee (`scrapingbee`) gives the raw HTML. ScrapingBee gets past most bot detection.
+
+If a fetcher fails, or if Jina Reader gives less than 200 characters, `read_link` uses the next fetcher.
 
 #### Chunk and extract
 
-`read_link` divides the HTML into chunks of a maximum of 4,000 characters. It divides the document object model (DOM) tree recursively. If an element is too large, `read_link` divides it into its child elements and text nodes. If a text has no child elements, `read_link` divides it between words. Thus `read_link` keeps all page text.
+`read_link` divides the page into chunks of a maximum of 4,000 characters. It divides Markdown at headings and paragraphs. For HTML, it divides the document object model (DOM) tree recursively. If an element is too large, `read_link` divides it into its child elements and text nodes. If a text has no child elements, `read_link` divides it between words. Thus `read_link` keeps all page text.
 
 The fast model reads the chunks in parallel. For each chunk, it returns facts in JSON format. Each fact has a field, a value and an exact quote from the text. Then `read_link` does these steps:
 
@@ -403,7 +413,7 @@ The fast model reads the chunks in parallel. For each chunk, it returns facts in
 2. It changes relative links to absolute links.
 3. It deletes duplicate facts.
 
-The web agent gets the facts and links as a short list. `read_link` also puts all facts into a shared fact store, with the source URL.
+The web agent gets the facts and links as a short list. `read_link` also puts all facts into a shared fact store, with the source URL. It also puts the page text into a shared passage store. See [Passage retrieval for --ask](#passage-retrieval-for---ask).
 
 <img width="231" alt="Diagram: chunks of a page go through the extraction model" src="https://user-images.githubusercontent.com/6625384/232262181-2d904205-c9cd-44e7-b70a-f10e2c988bb7.png">
 
@@ -432,6 +442,17 @@ Limits:
 - If two websites copy the same text, they count as two sources.
 - The verification finds conflicts only between values with the same field name.
 
+### Passage retrieval for --ask
+
+The verified facts do not contain all details of a page. Thus `--ask` also gets page text:
+
+1. `read_link` divides the text of each page into passages of a maximum of 1,200 characters. The run keeps the passages with their source URL in the cache database.
+2. `--ask` calculates an embedding for each new passage with `text-embedding-3-small`. The database keeps the embeddings. A new embedding model calculates them again.
+3. `--ask` calculates an embedding for the question. It finds the passages with the highest cosine similarity. A maximum of 3 passages come from one page.
+4. The prompt contains the verified facts and the passages. Each passage has its source URL. The answer cites the URLs.
+
+The search is a full scan in Python. It needs no vector database. 5,000 passages take approximately 0.4 seconds.
+
 ### Cache
 
 llm_osint keeps all API results in one SQLite database. The database file is `cache.sqlite3` in the cache folder:
@@ -444,7 +465,7 @@ All runs use the same cache. The working directory has no effect. The values are
 | Data | Storage time |
 | --- | --- |
 | Search results (Serper, Keenable) | 7 days |
-| Pages from ScrapingBee | 30 days |
+| Pages from Jina Reader and ScrapingBee | 30 days |
 | LLM replies (extraction, verification, `--ask`) | No limit. The key contains the prompt, the model name and the model settings. A reply from one model is never used for a different model. |
 
 llm_osint also keeps the facts of each subject in the database. The subject is the name and the `--anchor` text.
@@ -452,6 +473,7 @@ llm_osint also keeps the facts of each subject in the database. The subject is t
 - If the last run is newer than `--max-age` days, the script uses the stored facts. It starts no web agents.
 - With `--refresh`, the web agents get the known facts and look for new information. The script adds the new facts to the stored facts.
 - The cache keeps the verification result of each field. Only fields with new values or new sources cause new LLM calls.
+- The script also keeps the page passages of each subject. `--refresh` adds the passages of new pages.
 
 The cache does not keep the tool-calling steps of the web agents, because these steps are not deterministic.
 
@@ -476,7 +498,7 @@ To delete the stored facts too, delete the file `cache.sqlite3`.
 | `KEENABLE_API_KEY is not set` | The search provider is Keenable, but `KEENABLE_API_KEY` is not set. | Set `KEENABLE_API_KEY`, or remove `LLM_OSINT_SEARCH_PROVIDER`. |
 | `Unknown search provider '...'; use 'serper' or 'keenable'` | `LLM_OSINT_SEARCH_PROVIDER` has a wrong value. | Set it to `serper` or `keenable`. |
 | `No module named 'langchain.utilities'` | langchain 1.0 or newer is installed. | Run `pip install -r requirements.txt`. |
-| `Could not read '<URL>': ...` | ScrapingBee could not get the page, or `SCRAPINGBEE_API_KEY` is not set. The web agent tries a different link. | If all pages fail, set `SCRAPINGBEE_API_KEY`. |
+| `Could not read '<URL>': jina: ...; scrapingbee: ...` | No fetcher could get the page. The message shows the error of each fetcher. The web agent tries a different link. | If all pages fail: set `SCRAPINGBEE_API_KEY`. If Jina Reader shows `429`, set `JINA_API_KEY`. |
 | `Failed to parse topics` | The model returned no topic list. The script stops the deep-dive rounds. | Run the script again with `--refresh`. |
 
 ## Costs
@@ -499,6 +521,7 @@ The cache decreases the cost of repeated work. A second run for the same subject
 | --- | --- | --- |
 | Web agents, verification, `--ask` | `gpt-5.5` | `reasoning_effort="high"` |
 | Extraction in `read_link` | `gpt-5.4-mini` | default |
+| Passage embeddings for `--ask` | `text-embedding-3-small` | default |
 
 To change the models, edit `llm_osint/llm.py`.
 

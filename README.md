@@ -19,7 +19,7 @@ Dieses Dokument richtet sich an Entwickler, die llm_osint ausführen oder änder
 | Paketversion | 0.0.1 |
 | Getestet mit | Python 3.13 |
 | Wichtigste Abhängigkeiten | langchain 0.3 (unter 1.0), langchain-openai, langchain-community, requests, beautifulsoup4 |
-| Kostenpflichtige Dienste | OpenAI, Serper oder Keenable, ScrapingBee |
+| Kostenpflichtige Dienste | OpenAI, Serper oder Keenable, ScrapingBee. Jina Reader ist optional (kostenlos mit niedrigem Ratenlimit). |
 
 ## Datenschutz
 
@@ -31,7 +31,7 @@ Dieses Dokument richtet sich an Entwickler, die llm_osint ausführen oder änder
 
 > **HINWEIS**
 > **Personenbezogene Daten bleiben auf Ihrem Datenträger**
-> llm_osint speichert alle gesammelten Angaben in der Cache-Datenbank. Die Angaben haben kein Ablaufdatum. Der Befehl `clear` löscht sie nicht. Jede Person mit Zugriff auf den Datenträger kann die Angaben lesen. Dieser Zugriff kann zu einem Verstoß gegen das Datenschutzrecht führen.
+> llm_osint speichert alle gesammelten Angaben und den Text aller gelesenen Seiten in der Cache-Datenbank. Die Angaben und der Seitentext haben kein Ablaufdatum. Der Befehl `clear` löscht sie nicht. Jede Person mit Zugriff auf den Datenträger kann die Angaben lesen. Dieser Zugriff kann zu einem Verstoß gegen das Datenschutzrecht führen.
 > - Löschen Sie die Datei `cache.sqlite3` im Cache-Ordner, um alle gespeicherten Angaben zu löschen.
 
 > **HINWEIS**
@@ -64,6 +64,8 @@ Vorgehen:
 
 3. Optional: Wenn Sie mit [Keenable](https://docs.keenable.ai) statt mit Serper suchen wollen, setzen Sie `LLM_OSINT_SEARCH_PROVIDER=keenable` und `KEENABLE_API_KEY=`.
 4. Optional: Wenn der Cache in einem anderen Ordner liegen soll, setzen Sie `LLM_OSINT_CACHE_DIR=`.
+5. Optional: Wenn Sie ein höheres Ratenlimit bei Jina Reader brauchen, setzen Sie `JINA_API_KEY=`. Ohne Schlüssel nimmt Jina Reader 20 Anfragen pro Minute an. Mit einem kostenlosen Schlüssel nimmt Jina Reader 500 Anfragen pro Minute an.
+6. Optional: Wenn Sie andere Dienste zum Abrufen der Seiten wollen, setzen Sie `LLM_OSINT_FETCHERS`. Der Standardwert ist `jina,scrapingbee`. Wenn Sie nur ScrapingBee nutzen wollen, setzen Sie `LLM_OSINT_FETCHERS=scrapingbee`.
 
 Ergebnis: `python examples/person_lookup.py --help` zeigt die Optionen.
 
@@ -106,6 +108,7 @@ Mit `--ask` zeigt das Skript zusätzlich die Antwort. Die Antwort nennt die Quel
 | `--max-iterations N` | 30 | Höchstzahl der Werkzeugaufrufe je Web-Agent. |
 | `--max-age DAYS` | 30 | Nutzt die gespeicherten Angaben, wenn der letzte Lauf jünger als diese Anzahl Tage ist. |
 | `--refresh` | aus | Sucht erneut und ergänzt die gespeicherten Angaben um neue Angaben. |
+| `--passages N` | 12 | Anzahl der Seitenpassagen, die `--ask` für die Frage abruft. `0` nutzt nur die geprüften Angaben. |
 | `--no-cache` | aus | Liest und schreibt in diesem Lauf keinen API-Cache. |
 
 Verringern Sie `--topics`, `--rounds` und `--max-iterations`, um die API-Kosten zu senken.
@@ -152,12 +155,19 @@ Das Werkzeug `read_link` liest einen beliebigen Link. Deshalb braucht llm_osint 
 
 Die erste Version holte die Seite mit `requests.get()` und gab das rohe HTML an den Web-Agenten. Das hatte zwei Nachteile:
 
-1. Manche Websites, zum Beispiel LinkedIn, sperren Bots oder brauchen JavaScript. Deshalb nutzt `read_link` den kostenpflichtigen Dienst ScrapingBee. ScrapingBee umgeht die meisten Bot-Sperren und führt JavaScript aus.
+1. Manche Websites, zum Beispiel LinkedIn, sperren Bots oder brauchen JavaScript. Deshalb nutzt `read_link` Dienste, die JavaScript ausführen.
 2. Das rohe HTML ist für den Web-Agenten zu lang und kostet zu viele Tokens. Deshalb teilt `read_link` die Seite in Abschnitte und entnimmt ihnen Angaben.
+
+`read_link` versucht die Dienste in der Reihenfolge von `LLM_OSINT_FETCHERS`:
+
+1. [Jina Reader](https://jina.ai/reader) (`jina`) liefert die Seite als Markdown. Markdown enthält keine Tags, Skripte oder Stile. Deshalb hat eine Seite weniger Tokens und weniger Abschnitte. Jina Reader liest auch PDF-Dateien.
+2. ScrapingBee (`scrapingbee`) liefert das rohe HTML. ScrapingBee umgeht die meisten Bot-Sperren.
+
+Wenn ein Dienst scheitert oder Jina Reader weniger als 200 Zeichen liefert, nutzt `read_link` den nächsten Dienst.
 
 #### Abschnitte bilden und Angaben entnehmen
 
-`read_link` teilt das HTML in Abschnitte mit höchstens 4000 Zeichen. Dazu teilt es den DOM-Baum (Document Object Model) rekursiv. Wenn ein Element zu groß ist, teilt `read_link` es in seine Kindelemente und Textknoten. Wenn ein Text keine Kindelemente hat, teilt `read_link` ihn zwischen zwei Wörtern. So bleibt der gesamte Seitentext erhalten.
+`read_link` teilt die Seite in Abschnitte mit höchstens 4000 Zeichen. Markdown teilt es an Überschriften und Absätzen. Bei HTML teilt es den DOM-Baum (Document Object Model) rekursiv. Wenn ein Element zu groß ist, teilt `read_link` es in seine Kindelemente und Textknoten. Wenn ein Text keine Kindelemente hat, teilt `read_link` ihn zwischen zwei Wörtern. So bleibt der gesamte Seitentext erhalten.
 
 Das schnelle Modell liest die Abschnitte parallel. Für jeden Abschnitt gibt es Angaben im JSON-Format zurück. Jede Angabe hat ein Feld, einen Wert und ein wörtliches Zitat aus dem Text. Danach führt `read_link` diese Schritte aus:
 
@@ -165,7 +175,7 @@ Das schnelle Modell liest die Abschnitte parallel. Für jeden Abschnitt gibt es 
 2. Es wandelt relative Links in absolute Links um.
 3. Es löscht doppelte Angaben.
 
-Der Web-Agent erhält die Angaben und Links als kurze Liste. Zusätzlich legt `read_link` alle Angaben mit der Quell-URL in einem gemeinsamen Faktenspeicher ab.
+Der Web-Agent erhält die Angaben und Links als kurze Liste. Zusätzlich legt `read_link` alle Angaben mit der Quell-URL in einem gemeinsamen Faktenspeicher ab. Den Seitentext legt es in einem gemeinsamen Passagenspeicher ab. Siehe [Passagensuche für --ask](#passagensuche-für---ask).
 
 <img width="231" alt="Diagramm: Abschnitte einer Seite durchlaufen das Extraktionsmodell" src="https://user-images.githubusercontent.com/6625384/232262181-2d904205-c9cd-44e7-b70a-f10e2c988bb7.png">
 
@@ -194,6 +204,17 @@ Grenzen:
 - Wenn zwei Websites denselben Text kopieren, zählen sie als zwei Quellen.
 - Die Prüfung findet Widersprüche nur zwischen Werten mit demselben Feldnamen.
 
+### Passagensuche für --ask
+
+Die geprüften Angaben enthalten nicht alle Details einer Seite. Deshalb erhält `--ask` auch Seitentext:
+
+1. `read_link` teilt den Text jeder Seite in Passagen mit höchstens 1200 Zeichen. Der Lauf speichert die Passagen mit ihrer Quell-URL in der Cache-Datenbank.
+2. `--ask` berechnet für jede neue Passage ein Embedding mit `text-embedding-3-small`. Die Datenbank speichert die Embeddings. Ein neues Embedding-Modell berechnet sie neu.
+3. `--ask` berechnet ein Embedding für die Frage. Es sucht die Passagen mit der höchsten Kosinus-Ähnlichkeit. Höchstens 3 Passagen stammen von einer Seite.
+4. Der Prompt enthält die geprüften Angaben und die Passagen. Jede Passage hat ihre Quell-URL. Die Antwort nennt die URLs.
+
+Die Suche durchläuft alle Passagen in Python. Sie braucht keine Vektordatenbank. 5000 Passagen dauern etwa 0,4 Sekunden.
+
 ### Cache
 
 llm_osint speichert alle API-Ergebnisse in einer SQLite-Datenbank. Die Datenbankdatei heißt `cache.sqlite3` und liegt im Cache-Ordner:
@@ -206,7 +227,7 @@ Alle Läufe nutzen denselben Cache. Das Arbeitsverzeichnis spielt keine Rolle. D
 | Daten | Speicherdauer |
 | --- | --- |
 | Suchergebnisse (Serper, Keenable) | 7 Tage |
-| Seiten von ScrapingBee | 30 Tage |
+| Seiten von Jina Reader und ScrapingBee | 30 Tage |
 | LLM-Antworten (Extraktion, Prüfung, `--ask`) | Unbegrenzt. Der Schlüssel enthält den Prompt, den Modellnamen und die Modelleinstellungen. Der Cache gibt die Antwort eines Modells nie für ein anderes Modell zurück. |
 
 llm_osint speichert in der Datenbank auch die Angaben jedes Subjekts. Das Subjekt ist der Name zusammen mit dem Text von `--anchor`.
@@ -214,6 +235,7 @@ llm_osint speichert in der Datenbank auch die Angaben jedes Subjekts. Das Subjek
 - Wenn der letzte Lauf jünger als `--max-age` Tage ist, nutzt das Skript die gespeicherten Angaben. Es startet keine Web-Agenten.
 - Mit `--refresh` erhalten die Web-Agenten die bekannten Angaben und suchen nach neuen Informationen. Das Skript ergänzt die gespeicherten Angaben um die neuen Angaben.
 - Der Cache speichert das Prüfergebnis jedes Felds. Nur Felder mit neuen Werten oder neuen Quellen lösen neue LLM-Aufrufe aus.
+- Das Skript speichert auch die Seitenpassagen jedes Subjekts. `--refresh` ergänzt die Passagen neuer Seiten.
 
 Der Cache speichert die Werkzeugaufrufe der Web-Agenten nicht, weil diese Aufrufe nicht deterministisch sind.
 
@@ -238,7 +260,7 @@ Löschen Sie die Datei `cache.sqlite3`, wenn Sie auch die gespeicherten Angaben 
 | `KEENABLE_API_KEY is not set` | Der Suchanbieter ist Keenable, aber `KEENABLE_API_KEY` ist nicht gesetzt. | Setzen Sie `KEENABLE_API_KEY` oder entfernen Sie `LLM_OSINT_SEARCH_PROVIDER`. |
 | `Unknown search provider '...'; use 'serper' or 'keenable'` | `LLM_OSINT_SEARCH_PROVIDER` hat einen falschen Wert. | Setzen Sie den Wert auf `serper` oder `keenable`. |
 | `No module named 'langchain.utilities'` | langchain 1.0 oder neuer ist installiert. | Führen Sie `pip install -r requirements.txt` aus. |
-| `Could not read '<URL>': ...` | ScrapingBee konnte die Seite nicht abrufen, oder `SCRAPINGBEE_API_KEY` ist nicht gesetzt. Der Web-Agent versucht einen anderen Link. | Wenn alle Seiten scheitern: Setzen Sie `SCRAPINGBEE_API_KEY`. |
+| `Could not read '<URL>': jina: ...; scrapingbee: ...` | Kein Dienst konnte die Seite abrufen. Die Meldung zeigt den Fehler jedes Diensts. Der Web-Agent versucht einen anderen Link. | Wenn alle Seiten scheitern: Setzen Sie `SCRAPINGBEE_API_KEY`. Wenn Jina Reader `429` meldet: Setzen Sie `JINA_API_KEY`. |
 | `Failed to parse topics` | Das Modell hat keine Themenliste zurückgegeben. Das Skript beendet die Vertiefungsrunden. | Starten Sie das Skript erneut mit `--refresh`. |
 
 ## Kosten
@@ -261,6 +283,7 @@ Der Cache senkt die Kosten wiederholter Arbeit. Ein zweiter Lauf für dasselbe S
 | --- | --- | --- |
 | Web-Agenten, Prüfung, `--ask` | `gpt-5.5` | `reasoning_effort="high"` |
 | Extraktion in `read_link` | `gpt-5.4-mini` | Standard |
+| Passagen-Embeddings für `--ask` | `text-embedding-3-small` | Standard |
 
 Ändern Sie die Modelle in der Datei `llm_osint/llm.py`.
 

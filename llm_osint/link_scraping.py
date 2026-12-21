@@ -1,6 +1,8 @@
-from typing import List, Optional
-import requests
+from typing import List, Tuple
 import os
+import re
+
+import requests
 from bs4 import BeautifulSoup, NavigableString
 from bs4.element import PreformattedString
 
@@ -10,33 +12,93 @@ MAX_LINK_LEN = 120
 SCRAPE_TIMEOUT = 150
 CHUNK_SEPARATOR = "\n\n"
 
+JINA_READER_URL = "https://r.jina.ai/"
+# Jina Reader waits this long (seconds) for the page to load.
+JINA_PAGE_TIMEOUT = 30
+# Markdown shorter than this is likely a block page or an empty JS shell.
+MIN_MARKDOWN_CHARS = 200
+# Order in which read_link tries the fetchers. Set LLM_OSINT_FETCHERS to change it.
+DEFAULT_FETCHERS = "jina,scrapingbee"
 
-# Pages change slowly; re-fetch after 30 days.
-@cache_utils.cache_func(ttl=30 * cache_utils.DAY)
-def scrape_text(url: str, retries: int = 2) -> str:
-    """Fetch the raw HTML of `url` through ScrapingBee.
+_JINA_HEADER = re.compile(r"^(Title|URL Source|Published Time|Warning|Markdown Content):.*$", re.MULTILINE)
+_MD_HEADING = re.compile(r"^#{1,6}\s")
 
-    Raises on network errors and HTTP error codes, so an error page is never
-    parsed as content or cached. Client errors (4xx, except 429) are not retried.
-    """
+
+def _get_with_retries(retries: int, **request_kwargs) -> str:
+    """GET with retries. Raises on network errors and HTTP error codes, so an error
+    page is never parsed as content or cached. Client errors (4xx, except 429) are
+    not retried."""
     for attempt in range(retries + 1):
         try:
-            resp = requests.get(
-                url="https://app.scrapingbee.com/api/v1/",
-                params={
-                    "api_key": os.environ["SCRAPINGBEE_API_KEY"],
-                    "url": url,
-                    "premium_proxy": "true",
-                    "country_code": "us",
-                },
-                timeout=SCRAPE_TIMEOUT,
-            )
+            resp = requests.get(**request_kwargs)
             resp.raise_for_status()
             return resp.text
         except requests.RequestException as e:
             status = getattr(getattr(e, "response", None), "status_code", None)
             if attempt == retries or (status is not None and 400 <= status < 500 and status != 429):
                 raise
+
+
+# Pages change slowly; re-fetch after 30 days.
+@cache_utils.cache_func(ttl=30 * cache_utils.DAY)
+def scrape_text(url: str, retries: int = 2) -> str:
+    """Fetch the raw HTML of `url` through ScrapingBee."""
+    return _get_with_retries(
+        retries,
+        url="https://app.scrapingbee.com/api/v1/",
+        params={
+            "api_key": os.environ["SCRAPINGBEE_API_KEY"],
+            "url": url,
+            "premium_proxy": "true",
+            "country_code": "us",
+        },
+        timeout=SCRAPE_TIMEOUT,
+    )
+
+
+@cache_utils.cache_func(ttl=30 * cache_utils.DAY)
+def fetch_markdown(url: str, retries: int = 1) -> str:
+    """Fetch `url` as Markdown through Jina Reader. Works without a key at a low
+    rate limit; set JINA_API_KEY for a higher one."""
+    headers = {
+        "X-Return-Format": "markdown",
+        "X-Retain-Images": "none",
+        "X-Timeout": str(JINA_PAGE_TIMEOUT),
+    }
+    if os.environ.get("JINA_API_KEY"):
+        headers["Authorization"] = f"Bearer {os.environ['JINA_API_KEY']}"
+    text = _get_with_retries(retries, url=JINA_READER_URL + url, headers=headers, timeout=SCRAPE_TIMEOUT)
+    return _JINA_HEADER.sub("", text).strip()
+
+
+def fetchers() -> List[str]:
+    names = os.environ.get("LLM_OSINT_FETCHERS", DEFAULT_FETCHERS)
+    return [n.strip().lower() for n in names.split(",") if n.strip()]
+
+
+def fetch_page_chunks(url: str, max_size: int) -> Tuple[str, List[str]]:
+    """Fetch `url` and split its text into chunks of at most `max_size` chars.
+
+    Tries the fetchers in LLM_OSINT_FETCHERS order (default: Jina Reader Markdown,
+    then ScrapingBee HTML). Returns (fetcher name, chunks). Raises the last error
+    if all fetchers fail.
+    """
+    errors = []
+    for name in fetchers():
+        try:
+            if name == "jina":
+                markdown = fetch_markdown(url)
+                if len(markdown) < MIN_MARKDOWN_CHARS:
+                    raise ValueError(f"only {len(markdown)} chars of Markdown")
+                return name, chunk_markdown(markdown, max_size)
+            if name == "scrapingbee":
+                if not os.environ.get("SCRAPINGBEE_API_KEY"):
+                    raise ValueError("SCRAPINGBEE_API_KEY is not set")
+                return name, chunk_and_strip_html(scrape_text(url), max_size)
+            raise ValueError(f"unknown fetcher {name!r}")
+        except Exception as e:
+            errors.append(f"{name}: {e}")
+    raise RuntimeError("; ".join(errors) or "no fetchers configured")
 
 
 def _element_to_text(element) -> str:
@@ -122,3 +184,28 @@ def chunk_and_strip_html(raw_html: str, max_size: int) -> List[str]:
     chunks = _chunk_element(soup, max_size)
     chunks = _merge_text_chunks(chunks, max_size)
     return chunks
+
+
+def _markdown_blocks(markdown: str) -> List[str]:
+    """Paragraphs of a Markdown text. A heading starts a new block."""
+    blocks = []
+    current: List[str] = []
+    for line in markdown.splitlines():
+        if not line.strip() or _MD_HEADING.match(line):
+            if current:
+                blocks.append("\n".join(current))
+                current = []
+        if line.strip():
+            current.append(line.rstrip())
+    if current:
+        blocks.append("\n".join(current))
+    return blocks
+
+
+def chunk_markdown(markdown: str, max_size: int) -> List[str]:
+    """Split Markdown at paragraphs into chunks of at most `max_size` chars.
+    A paragraph that is too long is split at whitespace."""
+    pieces = []
+    for block in _markdown_blocks(markdown):
+        pieces.extend([block] if len(block) <= max_size else _split_text(block, max_size))
+    return _merge_text_chunks(pieces, max_size)
