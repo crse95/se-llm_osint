@@ -18,26 +18,32 @@ def _sanitize_query(query: str) -> str:
 
 
 class GoogleSerperSearchWrapper(GoogleSerperAPIWrapper):
-    @cache_utils.cache_func
     def run(self, query: str) -> str:
         try:
-            return super().run(_sanitize_query(query))
+            return self._cached_run(_sanitize_query(query), self.k)
         except Exception as e:
             # Never let a single failed search kill the whole agent run; hand the
             # agent a readable message so it can reformulate or try another step.
+            # The failure is not cached, so the same query can succeed later.
             return f"Search failed for {query!r}: {e}. Try a simpler query without quotes or operators."
+
+    @cache_utils.cache_func
+    def _cached_run(self, query: str, k: int) -> str:
+        # `k` is an argument only so that it is part of the cache key.
+        return super().run(query)
 
     def _parse_results(self, results: dict) -> str:
         snippets = []
 
+        # The answer box is added first, but the organic results are kept too.
         if results.get("answerBox"):
             answer_box = results.get("answerBox", {})
             if answer_box.get("answer"):
-                return answer_box.get("answer")
+                snippets.append(answer_box.get("answer"))
             elif answer_box.get("snippet"):
-                return answer_box.get("snippet").replace("\n", " ")
+                snippets.append(answer_box.get("snippet").replace("\n", " "))
             elif answer_box.get("snippetHighlighted"):
-                return ", ".join(answer_box.get("snippetHighlighted"))
+                snippets.append(", ".join(answer_box.get("snippetHighlighted")))
 
         if results.get("knowledgeGraph"):
             kg = results.get("knowledgeGraph", {})
@@ -51,7 +57,7 @@ class GoogleSerperSearchWrapper(GoogleSerperAPIWrapper):
             for attribute, value in kg.get("attributes", {}).items():
                 snippets.append(f"{title} {attribute}: {value}.")
 
-        for result in results["organic"][: self.k]:
+        for result in results.get("organic", [])[: self.k]:
             if "snippet" in result:
                 snippets.append(f'{result["title"]}: {result["snippet"]} (link {result["link"]})')
             for attribute, value in result.get("attributes", {}).items():
@@ -67,17 +73,22 @@ KEENABLE_SEARCH_URL = "https://api.keenable.ai/v1/search"
 
 
 @cache_utils.cache_func
+def _keenable_fetch(query: str, k: int) -> list:
+    resp = requests.post(
+        KEENABLE_SEARCH_URL,
+        headers={"X-API-Key": os.environ["KEENABLE_API_KEY"], "Content-Type": "application/json"},
+        json={"query": query, "max_results": k},
+        timeout=30,
+    )
+    resp.raise_for_status()
+    return resp.json().get("results", [])
+
+
 def _keenable_search(query: str, k: int) -> str:
     try:
-        resp = requests.post(
-            KEENABLE_SEARCH_URL,
-            headers={"X-API-Key": os.environ["KEENABLE_API_KEY"], "Content-Type": "application/json"},
-            json={"query": query, "max_results": k},
-            timeout=30,
-        )
-        resp.raise_for_status()
-        results = resp.json().get("results", [])
+        results = _keenable_fetch(query, k)
     except Exception as e:
+        # Not cached: _keenable_fetch raised, so the next call tries again.
         return f"Search failed for {query!r}: {e}. Try a simpler query."
 
     snippets = [

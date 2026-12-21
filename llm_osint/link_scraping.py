@@ -1,35 +1,45 @@
 from typing import List, Optional
 import requests
 import os
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, NavigableString
+from bs4.element import PreformattedString
 
 from llm_osint import cache_utils
 
 MAX_LINK_LEN = 120
+SCRAPE_TIMEOUT = 150
+CHUNK_SEPARATOR = "\n\n"
 
 
 @cache_utils.cache_func
-def scrape_text(url: str, retries: Optional[int] = 2) -> str:
-    try:
-        resp = requests.get(
-            url="https://app.scrapingbee.com/api/v1/",
-            params={
-                "api_key": os.environ["SCRAPINGBEE_API_KEY"],
-                "url": url,
-                "premium_proxy": "true",
-                "country_code": "us",
-            },
-        )
-    except RuntimeError as e:
-        if retries > 0:
-            return scrape_text(url, retries=retries - 1)
-        else:
-            raise e
-    return resp.text
+def scrape_text(url: str, retries: int = 2) -> str:
+    """Fetch the raw HTML of `url` through ScrapingBee.
+
+    Raises on network errors and HTTP error codes, so an error page is never
+    parsed as content or cached. Client errors (4xx, except 429) are not retried.
+    """
+    for attempt in range(retries + 1):
+        try:
+            resp = requests.get(
+                url="https://app.scrapingbee.com/api/v1/",
+                params={
+                    "api_key": os.environ["SCRAPINGBEE_API_KEY"],
+                    "url": url,
+                    "premium_proxy": "true",
+                    "country_code": "us",
+                },
+                timeout=SCRAPE_TIMEOUT,
+            )
+            resp.raise_for_status()
+            return resp.text
+        except requests.RequestException as e:
+            status = getattr(getattr(e, "response", None), "status_code", None)
+            if attempt == retries or (status is not None and 400 <= status < 500 and status != 429):
+                raise
 
 
 def _element_to_text(element) -> str:
-    elem_text = element.get_text()
+    elem_text = element.get_text(" ")
     lines = (line.strip() for line in elem_text.splitlines())
     parts = (phrase.strip() for line in lines for phrase in line.split("  "))
     text = "\n".join(c for c in parts if c)
@@ -38,21 +48,49 @@ def _element_to_text(element) -> str:
     for link in element.find_all("a", href=True):
         if len(link["href"]) <= MAX_LINK_LEN:
             links.append(link["href"])
+    if not links:
+        return text
+    return text + "\n\nLinks: " + " ".join(sorted(set(links)))
 
-    return text + "\n\nLinks: " + " ".join(list(set(links)))
+
+def _split_text(text: str, max_size: int) -> List[str]:
+    """Split plain text at whitespace into pieces of at most `max_size` chars."""
+    pieces = []
+    current = ""
+    for word in text.split():
+        while len(word) > max_size:
+            if current:
+                pieces.append(current)
+                current = ""
+            pieces.append(word[:max_size])
+            word = word[max_size:]
+        if current and len(current) + 1 + len(word) > max_size:
+            pieces.append(current)
+            current = word
+        elif word:
+            current = f"{current} {word}" if current else word
+    if current:
+        pieces.append(current)
+    return pieces
 
 
 def _chunk_element(element, max_size: int) -> List[str]:
+    if isinstance(element, NavigableString):
+        # Comments, doctypes, CDATA etc. are not page text.
+        if isinstance(element, PreformattedString):
+            return []
+        return _split_text(str(element), max_size)
     text = _element_to_text(element)
-    if len(text) == 0:
+    if not text.strip():
         return []
     if len(text) <= max_size:
         return [text]
-    else:
-        chunks = []
-        for child in element.findChildren(recursive=False):
-            chunks.extend(_chunk_element(child, max_size))
-        return chunks
+    # Too large: recurse into all children, text nodes included, so text that
+    # sits directly in this element (or in a leaf tag) is not lost.
+    chunks = []
+    for child in element.children:
+        chunks.extend(_chunk_element(child, max_size))
+    return chunks
 
 
 def _merge_text_chunks(vals: List[str], max_size: int) -> List[str]:
@@ -60,8 +98,10 @@ def _merge_text_chunks(vals: List[str], max_size: int) -> List[str]:
     current_string = ""
 
     for s in vals:
-        if len(current_string) + len(s) <= max_size:
-            current_string += s
+        if not current_string:
+            current_string = s
+        elif len(current_string) + len(CHUNK_SEPARATOR) + len(s) <= max_size:
+            current_string += CHUNK_SEPARATOR + s
         else:
             combined_strings.append(current_string)
             current_string = s
