@@ -1,6 +1,8 @@
 from langchain_openai import ChatOpenAI
 from langchain_core.language_models.chat_models import BaseChatModel
 
+from llm_osint import cache_utils
+
 LLMModel = BaseChatModel
 
 # GPT-5-era models run on the Responses API and reject a custom `temperature`
@@ -17,3 +19,9 @@ def get_default_fast_llm() -> LLMModel:
 
 def get_default_llm() -> LLMModel:
     return ChatOpenAI(**default_llm_options)
+
+
+@cache_utils.cache_func
+def invoke_cached(prompt: str, model: LLMModel) -> str:
+    """One LLM call, cached by prompt and model settings with no expiry."""
+    return model.invoke(prompt).content

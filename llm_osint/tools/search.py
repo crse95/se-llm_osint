@@ -7,6 +7,8 @@ from langchain.agents import Tool
 from llm_osint import cache_utils
 
 
+SEARCH_TTL = 7 * cache_utils.DAY
+
 # Free Serper plans reject advanced-operator queries (quotes, site:, etc.) with a
 # 400; strip the operators the free tier disallows so a query still returns results.
 _FREE_PLAN_DISALLOWED = '"'
@@ -27,7 +29,8 @@ class GoogleSerperSearchWrapper(GoogleSerperAPIWrapper):
             # The failure is not cached, so the same query can succeed later.
             return f"Search failed for {query!r}: {e}. Try a simpler query without quotes or operators."
 
-    @cache_utils.cache_func
+    # Search results change; re-run after 7 days.
+    @cache_utils.cache_func(ttl=SEARCH_TTL)
     def _cached_run(self, query: str, k: int) -> str:
         # `k` is an argument only so that it is part of the cache key.
         return super().run(query)
@@ -74,7 +77,7 @@ DEFAULT_K = 20
 KEENABLE_SEARCH_URL = "https://api.keenable.ai/v1/search"
 
 
-@cache_utils.cache_func
+@cache_utils.cache_func(ttl=SEARCH_TTL)
 def _keenable_fetch(query: str, k: int) -> list:
     resp = requests.post(
         KEENABLE_SEARCH_URL,

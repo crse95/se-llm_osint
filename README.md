@@ -24,6 +24,22 @@ Search depth options (defaults in brackets): `--topics` deep-dive agents per rou
 
 Fact verification: `read_link` extracts each fact with its source URL and an exact quote. Facts whose quote is not in the page text are dropped. After the search, the facts are grouped and checked. A fact on 2 or more independent websites is "corroborated". Facts where sources disagree are "conflicts". Facts that are likely about a different person with the same name are "excluded". Use `--anchor "known facts"` (for example `--anchor "ML engineer in Austin, TX"`) to make this check better. The script writes the report to `<name>.facts.md`. `--ask` answers only from this report and cites the source URLs. The raw notes of the agents are in `<name>.txt`.
 
+Caching: all API results go into one SQLite database, `~/.cache/llm_osint/cache.sqlite3`. Set `LLM_OSINT_CACHE_DIR` to use a different folder. The cache is shared by all runs, whatever the working directory is.
+
+| Data | Kept for |
+| --- | --- |
+| Search results (Serper, Keenable) | 7 days |
+| Scraped pages (ScrapingBee) | 30 days |
+| LLM replies (extraction, verification, `--ask`) | no limit. The key holds the prompt, the model name and its settings. |
+
+The facts of each subject are also stored. If the last run for the same name and `--anchor` is newer than `--max-age` days (default 30), the script reuses the stored facts and starts no web agents. `--refresh` searches again: the agents get the known facts so that they look for new information, and the new facts are added to the stored ones. Verification runs again only for the fields that changed. `--no-cache` turns off the API cache for one run.
+
+```bash
+python -m llm_osint.cache_utils stats            # entries and size by namespace
+python -m llm_osint.cache_utils prune            # delete expired entries
+python -m llm_osint.cache_utils clear [NAME]     # delete API cache entries (stored facts are kept)
+```
+
 <details>
 <summary>Write their top 3 most likely myers-briggs types with levels of confidence.</summary>
 

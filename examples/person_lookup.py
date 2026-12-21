@@ -3,6 +3,7 @@ $ python examples\person_lookup.py "Jeff Bezos" --anchor "founder of Amazon" --a
 """
 
 import re
+import time
 from llm_osint.tools.search import get_search_tool
 from llm_osint.tools.read_link import get_read_link_tool
 from llm_osint import knowledge_agent, web_agent, cache_utils, facts, llm
@@ -26,6 +27,13 @@ SCRAPING_INSTRUCTIONS = """
 GATHER_PROMPT = """
 Learn as much as possible about {name} like their job, hobbies, common daily activites, friends, social media, interests, personality traits, preferences, and aspirations.
 """
+
+KNOWN_FACTS_PROMPT = """
+Earlier runs already found these details. Do not spend searches to confirm them again; look for new or missing information first:
+{known}
+"""
+
+MAX_KNOWN_FACTS = 100
 
 ASK_PROMPT = """
 Below are facts about {name} that were found on the internet and checked against their sources.
@@ -56,13 +64,24 @@ def build_web_agent(name, fact_store, max_iterations=web_agent.DEFAULT_MAX_ITERA
     return web_agent.build_web_agent(tools, max_iterations=max_iterations)
 
 
-@cache_utils.cache_func
-def gather_facts(name, anchor="", topics=15, rounds=3, workers=5, max_iterations=web_agent.DEFAULT_MAX_ITERATIONS):
+def gather_facts(
+    name,
+    anchor="",
+    topics=15,
+    rounds=3,
+    workers=5,
+    max_iterations=web_agent.DEFAULT_MAX_ITERATIONS,
+    known_facts=(),
+):
     """Run the web agents. Returns (agent notes, list of Fact)."""
     subject = subject_name(name, anchor)
     fact_store = facts.FactStore()
+    gather_prompt = GATHER_PROMPT.format(name=subject)
+    known = [f"- {f.field}: {f.value}" for f in known_facts if f.field != facts.LINK_FIELD][:MAX_KNOWN_FACTS]
+    if known:
+        gather_prompt += KNOWN_FACTS_PROMPT.format(known="\n".join(known))
     knowlege_chunks = knowledge_agent.run_knowledge_agent(
-        GATHER_PROMPT.format(name=subject),
+        gather_prompt,
         build_web_agent_func=lambda: build_web_agent(subject, fact_store, max_iterations),
         deep_dive_topics=topics,
         deep_dive_rounds=rounds,
@@ -87,22 +106,40 @@ if __name__ == "__main__":
     parser.add_argument(
         "--max-iterations", type=int, default=web_agent.DEFAULT_MAX_ITERATIONS, help="tool calls per agent"
     )
+    parser.add_argument(
+        "--max-age", type=float, default=30, help="reuse stored facts if the last run is newer than this (days)"
+    )
+    parser.add_argument("--refresh", action="store_true", help="always search again and add to the stored facts")
+    parser.add_argument("--no-cache", action="store_true", help="do not read or write the API cache")
     args = parser.parse_args()
+    if args.no_cache:
+        cache_utils.cache_options["cache"] = False
 
     base_fn = re.sub(r"[^\w]", "", args.name).lower()
     subject = subject_name(args.name, args.anchor)
 
-    notes, fact_list = gather_facts(
-        args.name,
-        anchor=args.anchor,
-        topics=args.topics,
-        rounds=args.rounds,
-        workers=args.workers,
-        max_iterations=args.max_iterations,
-    )
+    stored = facts.load_facts(subject)
+    last = facts.last_run(subject)
+    age_days = (time.time() - last["finished"]) / cache_utils.DAY if last else None
+    if args.refresh or last is None or age_days > args.max_age:
+        notes, new_facts = gather_facts(
+            args.name,
+            anchor=args.anchor,
+            topics=args.topics,
+            rounds=args.rounds,
+            workers=args.workers,
+            max_iterations=args.max_iterations,
+            known_facts=stored,
+        )
+        added = facts.save_run(subject, notes, new_facts)
+        print(f"Run found {len(new_facts)} facts, {added} of them new.")
+    else:
+        notes = last["notes"]
+        print(f"Reusing {len(stored)} stored facts from a run {age_days:.1f} days ago. Use --refresh to search again.")
     with open(base_fn + ".txt", "w") as f:
         f.write(notes)
 
+    fact_list = facts.load_facts(subject)
     model = llm.get_default_llm()
     claims = facts.verify_facts(fact_list, subject=args.name, anchor=args.anchor, model=model)
     report = facts.format_report(claims, subject)
@@ -111,4 +148,6 @@ if __name__ == "__main__":
     print(f"{len(fact_list)} facts, {len(claims)} claims. Report: {base_fn}.facts.md")
 
     if args.ask:
-        print(model.invoke(ASK_PROMPT.format(name=subject, facts_report=report, question=args.ask)).content)
+        print(llm.invoke_cached(ASK_PROMPT.format(name=subject, facts_report=report, question=args.ask), model))
+
+    print("Cache use this run:\n" + cache_utils.format_stats())

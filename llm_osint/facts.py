@@ -8,6 +8,7 @@ independent websites that state each claim.
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field as dataclass_field
+from contextlib import closing
 from typing import Dict, Iterable, List, Optional
 from urllib.parse import urljoin, urlparse
 import json
@@ -182,9 +183,8 @@ Values:
 """
 
 
-@cache_utils.cache_func
 def _ask(prompt: str, model: llm.LLMModel) -> str:
-    return model.invoke(prompt).content
+    return llm.invoke_cached(prompt, model)
 
 
 @dataclass
@@ -292,3 +292,68 @@ def format_report(claims: List[Claim], subject: str) -> str:
             note = f" ({claim.note})" if claim.note else ""
             out.append(f"- **{claim.field}**: {claim.value}{note} — sources: {', '.join(claim.sources)}")
     return "\n".join(out) + "\n"
+
+
+# Facts are also kept in the cache database, by subject, so a later run can reuse them.
+cache_utils.register_schema("""
+CREATE TABLE IF NOT EXISTS facts (
+    subject TEXT NOT NULL,
+    field TEXT NOT NULL,
+    value TEXT NOT NULL,
+    value_norm TEXT NOT NULL,
+    source_url TEXT NOT NULL,
+    quote TEXT NOT NULL,
+    first_seen REAL NOT NULL,
+    last_seen REAL NOT NULL,
+    PRIMARY KEY (subject, field, value_norm, source_url)
+);
+CREATE TABLE IF NOT EXISTS runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    subject TEXT NOT NULL,
+    finished REAL NOT NULL,
+    notes TEXT NOT NULL,
+    new_facts INTEGER NOT NULL
+);
+""")
+
+
+def save_run(subject: str, notes: str, facts: Iterable[Fact]) -> int:
+    """Add the facts of a finished run to the stored facts of `subject`.
+
+    Known facts only get a new `last_seen` time. Returns the number of new facts.
+    """
+    subject = _norm(subject)
+    now = cache_utils._now()
+    with closing(cache_utils.connect()) as conn, conn:
+        before = conn.execute("SELECT COUNT(*) FROM facts WHERE subject = ?", (subject,)).fetchone()[0]
+        conn.executemany(
+            "INSERT INTO facts (subject, field, value, value_norm, source_url, quote, first_seen, last_seen) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (subject, field, value_norm, source_url) DO UPDATE SET last_seen = excluded.last_seen",
+            [(subject, f.field, f.value, _norm(f.value), f.source_url, f.quote, now, now) for f in facts],
+        )
+        new = conn.execute("SELECT COUNT(*) FROM facts WHERE subject = ?", (subject,)).fetchone()[0] - before
+        conn.execute(
+            "INSERT INTO runs (subject, finished, notes, new_facts) VALUES (?, ?, ?, ?)", (subject, now, notes, new)
+        )
+    return new
+
+
+def load_facts(subject: str) -> List[Fact]:
+    """All stored facts of `subject`, oldest first (so verification batches stay stable)."""
+    with closing(cache_utils.connect()) as conn:
+        rows = conn.execute(
+            "SELECT field, value, source_url, quote FROM facts WHERE subject = ? ORDER BY first_seen, rowid",
+            (_norm(subject),),
+        ).fetchall()
+    return [Fact(*row) for row in rows]
+
+
+def last_run(subject: str) -> Optional[dict]:
+    """The latest run of `subject`: its finish time, agent notes and number of new facts."""
+    with closing(cache_utils.connect()) as conn:
+        row = conn.execute(
+            "SELECT finished, notes, new_facts FROM runs WHERE subject = ? ORDER BY id DESC LIMIT 1",
+            (_norm(subject),),
+        ).fetchone()
+    return None if row is None else dict(finished=row[0], notes=row[1], new_facts=row[2])

@@ -11,7 +11,8 @@ SCRAPE_TIMEOUT = 150
 CHUNK_SEPARATOR = "\n\n"
 
 
-@cache_utils.cache_func
+# Pages change slowly; re-fetch after 30 days.
+@cache_utils.cache_func(ttl=30 * cache_utils.DAY)
 def scrape_text(url: str, retries: int = 2) -> str:
     """Fetch the raw HTML of `url` through ScrapingBee.
 
