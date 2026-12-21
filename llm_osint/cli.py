@@ -124,6 +124,11 @@ def gather_facts(
 
 def answer(subject, report, question, n_passages=12, model=None):
     """Answer `question` from the verified facts report and the most similar page passages."""
+    return answer_with_passages(subject, report, question, n_passages, model)[0]
+
+
+def answer_with_passages(subject, report, question, n_passages=12, model=None):
+    """Like `answer`, but also returns the passages that went into the prompt, as (score, Passage)."""
     model = model or llm.get_default_llm()
     found = []
     stored = passages.count(subject) if n_passages > 0 else 0
@@ -133,7 +138,7 @@ def answer(subject, report, question, n_passages=12, model=None):
     prompt = ASK_PROMPT.format(
         name=subject, facts_report=report, passages=passages.format_passages(found), question=question
     )
-    return llm.invoke_cached(prompt, model)
+    return llm.invoke_cached(prompt, model), found
 
 
 def missing_settings():
@@ -263,7 +268,9 @@ def run(args):
     notes_path = os.path.join(args.out, base_fn + ".txt")
     report_path = os.path.join(args.out, base_fn + ".facts.md")
 
+    ui.reset()
     ui.title(f"llm-osint · {subject}")
+    facts.remember_subject(subject, args.name, args.anchor)
 
     stored = facts.load_facts(subject)
     last = facts.last_run(subject)

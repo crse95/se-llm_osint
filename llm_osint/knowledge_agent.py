@@ -4,7 +4,7 @@ import re
 
 from langchain.agents.agent import AgentExecutor
 from llm_osint import knowledge_agent_constants, llm
-from llm_osint.console import agent_label, short, ui
+from llm_osint.console import RunStopped, agent_label, short, ui
 
 # A list item: "1. x", "1) x", "- x", "* x" or "• x".
 _TOPIC_LINE = re.compile(r"^\s*(?:\d+[.)]|[-*•])\s+(\S.*?)\s*$")
@@ -16,6 +16,8 @@ def run_chain_with_retries(agent_chain: AgentExecutor, retries: int, **agent_run
         try:
             result = agent_chain.invoke(agent_run_kwargs)
             return result["output"] if isinstance(result, dict) else result
+        except RunStopped:
+            raise
         except Exception as e:
             exception = e
     raise exception
@@ -63,6 +65,7 @@ def run_knowledge_agent(
     ui.ok("First sweep done")
     knowledge_chunks = [initial_info_chunk]
     for round_no in range(1, deep_dive_rounds + 1):
+        ui.check_cancelled()
         round_knowlege = "\n\n".join(knowledge_chunks)
         deep_dive_area_prompt = knowledge_agent_constants.DEEP_DIVE_LIST_PROMPT.format(
             num_topics=deep_dive_topics, gather_prompt=gather_prompt, current_knowlege=round_knowlege, **prompt_args
@@ -78,6 +81,7 @@ def run_knowledge_agent(
         labels = {topic: f"{round_no}.{i}" for i, topic in enumerate(deep_dive_areas, 1)}
 
         def run_topic(deep_dive_topic: str) -> str:
+            ui.check_cancelled()
             agent_label.set(labels[deep_dive_topic])
             deep_dive_web_agent_prompt = knowledge_agent_constants.DEEP_DIVE_WEB_AGENT_PROMPT.format(
                 gather_prompt=gather_prompt,
@@ -85,7 +89,7 @@ def run_knowledge_agent(
                 deep_dive_topic=deep_dive_topic,
             )
             result = run_chain_with_retries(build_web_agent_func(), retries, input=deep_dive_web_agent_prompt)
-            ui.ok(f"{ui.style(labels[deep_dive_topic], 'dim')} {short(deep_dive_topic, 90)}")
+            ui.ok(short(deep_dive_topic, 90), label=labels[deep_dive_topic])
             return result
 
         with ThreadPoolExecutor(max_workers=max(max_workers, 1)) as pool:

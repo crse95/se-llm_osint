@@ -138,6 +138,35 @@ Wenn ein Schlüssel fehlt, stoppt der Befehl vor dem Lauf und zeigt den fehlende
 
 Verringern Sie `--topics`, `--rounds` und `--max-iterations`, um die API-Kosten zu senken.
 
+## Web-UI verwenden
+
+Die Web-UI erledigt dieselbe Arbeit wie `llm-osint` im Browser. Sie läuft nur auf Ihrem Computer.
+
+Vorgehen:
+
+1. Starten Sie den Server:
+
+   ```bash
+   llm-osint-web
+   ```
+
+2. Der Browser öffnet `http://127.0.0.1:8765`. Wenn er sich nicht öffnet, öffnen Sie diese Adresse selbst.
+3. Geben Sie den Namen und auf Wunsch bekannte Angaben ein. Beginnen Sie klein: 3 Themen und 1 Runde.
+4. Klicken Sie auf **Start research**. Der Reiter **Progress** zeigt die Themen jeder Runde, die Zähler und jede Suche und Seite. Wenn Sie den Lauf stoppen wollen, klicken Sie auf **Stop**.
+5. Nach dem Lauf zeigt der Reiter **Facts** die geprüften Angaben nach Feldern. Die Balken zeigen die Anzahl der Websites, die eine Angabe nennen. Klicken Sie auf einen Status, um ihn ein- oder auszublenden.
+6. Geben Sie im Reiter **Ask** eine Frage ein und klicken Sie auf **Ask**. Die Antwort nennt ihre Quellen. Unter der Antwort können Sie die verwendeten Seitenpassagen öffnen.
+
+Ergebnis: Die Liste **Researched** zeigt alle Personen mit gespeicherten Angaben. Klicken Sie auf einen Namen, um die Angaben erneut zu sehen oder weitere Fragen zu stellen.
+
+| Option | Standardwert | Funktion |
+| --- | --- | --- |
+| `--port N` | 8765 | Port auf 127.0.0.1. |
+| `--out DIR` | `reports` | Ordner für die Berichtsdateien. |
+| `--no-browser` | aus | Öffnet den Browser nicht. |
+| `-q`, `--quiet` | aus | Zeigt im Terminal keine Zeile für jede Suche und jede Seite. |
+
+Der Server nimmt nur Anfragen an `127.0.0.1` oder `localhost` an. Er führt jeweils nur einen Lauf aus. Das Webformular begrenzt einen Lauf auf 30 Themen, 5 Runden, 10 parallele Agenten und 60 Werkzeugaufrufe je Agent. Drücken Sie Strg+C im Terminal, um den Server zu stoppen.
+
 ## Beispiele
 
 Die Beispielausgaben stehen in der [englischen Fassung](README.en.md#examples). Die ursprüngliche GPT-4-Version von llm_osint hat sie erzeugt. Diese Version hat keine Angaben geprüft.

@@ -138,6 +138,35 @@ If a key is missing, the command stops before the run and shows which key to set
 
 To decrease the API cost, decrease `--topics`, `--rounds` and `--max-iterations`.
 
+## Use the web UI
+
+The web UI does the same work as `llm-osint` in the browser. It runs on your computer only.
+
+Procedure:
+
+1. Start the server:
+
+   ```bash
+   llm-osint-web
+   ```
+
+2. The browser opens `http://127.0.0.1:8765`. If it does not open, open this address yourself.
+3. Enter the name, and optionally the known facts. Start small: 3 topics and 1 round.
+4. Click **Start research**. The tab **Progress** shows the topics of each round, the counters and each search and page. To stop the run, click **Stop**.
+5. When the run is done, the tab **Facts** shows the verified facts by field. The bars show the number of websites that state a fact. Click a status to show or hide it.
+6. In the tab **Ask**, type a question and click **Ask**. The answer cites its sources. Below the answer, you can open the page passages that it used.
+
+Result: The list **Researched** shows all persons with stored facts. Click a name to see its facts again or to ask more questions.
+
+| Option | Default | Function |
+| --- | --- | --- |
+| `--port N` | 8765 | Port on 127.0.0.1. |
+| `--out DIR` | `reports` | Folder for the report files. |
+| `--no-browser` | off | Do not open the browser. |
+| `-q`, `--quiet` | off | Do not show a line for each search and page in the terminal. |
+
+The server accepts only requests to `127.0.0.1` or `localhost`. It runs one research job at a time. The web form limits a run to 30 topics, 5 rounds, 10 parallel agents and 60 tool calls per agent. To stop the server, push Ctrl+C in the terminal.
+
 ## Examples
 
 The original author used the command below to research their own name. The script got no other information.

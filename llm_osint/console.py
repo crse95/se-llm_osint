@@ -15,6 +15,10 @@ import time
 
 QUIET, NORMAL, VERBOSE = 0, 1, 2
 
+
+class RunStopped(Exception):
+    """The user stopped the run (web UI: Stop button)."""
+
 # Label of the web agent that runs in the current thread, e.g. "3/16".
 agent_label = contextvars.ContextVar("agent_label", default="")
 
@@ -40,8 +44,27 @@ class Console:
         self.level = level
         self.color = _supports_color(self.stream) if color is None else color
         self._lock = threading.Lock()
+        self.listeners: List[Callable[[dict], None]] = []
+        self.cancelled = threading.Event()
+        self.reset()
+
+    def reset(self) -> None:
+        """Set the counters and the clock to zero, for a new run."""
         self.counts = dict(searches=0, search_errors=0, pages=0, page_errors=0, facts=0)
         self.started = time.time()
+        self.cancelled.clear()
+
+    def check_cancelled(self) -> None:
+        """Raise RunStopped if someone asked to stop the run."""
+        if self.cancelled.is_set():
+            raise RunStopped("The run was stopped.")
+
+    def _emit(self, kind: str, **data) -> None:
+        """Send a structured event to the listeners (the web UI uses this)."""
+        if self.listeners:
+            event = dict(kind=kind, time=round(time.time() - self.started, 1), **data)
+            for listener in list(self.listeners):
+                listener(event)
 
     # Styling
 
@@ -58,46 +81,59 @@ class Console:
     # Messages
 
     def title(self, text: str) -> None:
+        self._emit("title", text=text)
         self._print()
         self._print(self.style(text, "bold"))
         self._print(self.style("─" * min(len(text), _width()), "dim"))
 
     def step(self, text: str) -> None:
+        self._emit("step", text=text)
         self._print()
         self._print(self.style("▸ ", "cyan", "bold") + self.style(text, "bold"))
 
     def info(self, text: str) -> None:
+        self._emit("info", text=text)
         self._print("  " + text)
 
     def detail(self, text: str) -> None:
+        self._emit("detail", text=text)
         if self.level >= NORMAL:
             self._print("  " + self.style(text, "dim"))
 
-    def ok(self, text: str) -> None:
+    def ok(self, text: str, label: str = "") -> None:
+        self._emit("ok", text=text, label=label)
+        if label:
+            text = f"{self.style(label, 'dim')} {text}"
         self._print("  " + self.style("✓ ", "green") + text)
 
     def warn(self, text: str) -> None:
+        self._emit("warn", text=text)
         self._print("  " + self.style("! " + text, "yellow"))
 
     def error(self, text: str) -> None:
+        self._emit("error", text=text)
         print(self.style("✗ " + text, "red", "bold"), file=sys.stderr, flush=True)
 
     def bullet_list(self, items: Sequence[str]) -> None:
+        self._emit("list", items=list(items))
         for i, item in enumerate(items, 1):
             self._print(f"  {self.style(f'{i:>2}.', 'dim')} {item}")
 
     # Tool calls
 
-    def tool_event(self, symbol: str, color: str, text: str) -> None:
+    def tool_event(self, symbol: str, color: str, text: str, kind: str = "tool", **data) -> None:
+        label = agent_label.get()
+        self._emit(kind, text=text, label=label, **data)
         if self.level < NORMAL:
             return
-        label = agent_label.get()
         prefix = self.style(f"[{label}]", "dim") + " " if label else ""
         self._print(f"    {prefix}{self.style(symbol, color)} {short(text, _width() - 16)}")
 
     def count(self, key: str, n: int = 1) -> None:
         with self._lock:
             self.counts[key] += n
+            counts = dict(self.counts)
+        self._emit("counts", counts=counts)
 
     def elapsed(self) -> str:
         seconds = int(time.time() - self.started)
@@ -106,6 +142,7 @@ class Console:
     # Blocks
 
     def table(self, rows: List[Sequence[str]]) -> None:
+        self._emit("table", rows=[[str(c) for c in r] for r in rows])
         if not rows:
             return
         widths = [max(len(str(r[i])) for r in rows) for i in range(len(rows[0]))]
@@ -115,6 +152,7 @@ class Console:
 
     def box(self, title: str, text: str) -> None:
         """Print `text` in a frame. Lines are wrapped; Markdown stays as it is."""
+        self._emit("box", title=title, text=text)
         width = _width() - 4
         lines = []
         for line in text.strip().splitlines():
@@ -153,25 +191,28 @@ def watch_tool(tool, console: Console = None):
     func = tool.func
 
     def run(query: str) -> str:
+        console.check_cancelled()
         if tool.name == "search_term":
-            console.tool_event("⌕", "blue", f"search {query.strip()}")
+            console.tool_event("⌕", "blue", f"search {query.strip()}", kind="search", query=query.strip())
         result = func(query)
         if tool.name == "search_term":
             if result.startswith("Search failed"):
                 console.count("search_errors")
-                console.tool_event("!", "yellow", f"search failed: {query.strip()}")
+                console.tool_event("!", "yellow", f"search failed: {query.strip()}", kind="search_failed")
             else:
                 console.count("searches")
         elif tool.name == "read_link":
             url = query.strip()
             if result.startswith(("Could not read", "Cannot read")):
                 console.count("page_errors")
-                console.tool_event("✗", "red", f"read {url} (failed)")
+                console.tool_event("✗", "red", f"read {url} (failed)", kind="page_failed", url=url)
             else:
                 n = sum(1 for line in result.splitlines() if line.startswith("- ") and line != "- (none)")
                 console.count("pages")
                 console.count("facts", n)
-                console.tool_event("↳", "green", f"read {url} ({n} fact{'' if n == 1 else 's'})")
+                console.tool_event(
+                    "↳", "green", f"read {url} ({n} fact{'' if n == 1 else 's'})", kind="page", url=url, facts=n
+                )
         return result
 
     tool.func = run

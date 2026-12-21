@@ -14,5 +14,6 @@ setup(
     packages=find_packages(),
     include_package_data=True,
     install_requires=required,
-    entry_points={"console_scripts": ["llm-osint=llm_osint.cli:main"]},
+    package_data={"llm_osint": ["web_ui.html"]},
+    entry_points={"console_scripts": ["llm-osint=llm_osint.cli:main", "llm-osint-web=llm_osint.web:main"]},
 )

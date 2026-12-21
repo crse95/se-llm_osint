@@ -357,3 +357,38 @@ def last_run(subject: str) -> Optional[dict]:
             (_norm(subject),),
         ).fetchone()
     return None if row is None else dict(finished=row[0], notes=row[1], new_facts=row[2])
+
+
+# Name and anchor of each subject, so a later session (for example the web UI)
+# can verify its facts with the same prompts and cache keys as the run.
+cache_utils.register_schema("""
+CREATE TABLE IF NOT EXISTS subjects (
+    subject TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    anchor TEXT NOT NULL,
+    updated REAL NOT NULL
+);
+""")
+
+
+def remember_subject(subject: str, name: str, anchor: str = "") -> None:
+    with closing(cache_utils.connect()) as conn, conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO subjects (subject, name, anchor, updated) VALUES (?, ?, ?, ?)",
+            (_norm(subject), name, anchor, cache_utils._now()),
+        )
+
+
+def list_subjects() -> List[dict]:
+    """Subjects with stored facts, latest run first: subject, name, anchor, facts, last_run."""
+    with closing(cache_utils.connect()) as conn:
+        rows = conn.execute(
+            "SELECT f.subject, s.name, s.anchor, COUNT(*), "
+            "(SELECT MAX(finished) FROM runs r WHERE r.subject = f.subject) AS last "
+            "FROM facts f LEFT JOIN subjects s ON s.subject = f.subject "
+            "GROUP BY f.subject ORDER BY last DESC"
+        ).fetchall()
+    return [
+        dict(subject=subject, name=name or subject, anchor=anchor or "", facts=n, last_run=last)
+        for subject, name, anchor, n, last in rows
+    ]
