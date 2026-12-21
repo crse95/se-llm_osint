@@ -4,6 +4,7 @@ import re
 
 from langchain.agents.agent import AgentExecutor
 from llm_osint import knowledge_agent_constants, llm
+from llm_osint.console import agent_label, short, ui
 
 # A list item: "1. x", "1) x", "- x", "* x" or "• x".
 _TOPIC_LINE = re.compile(r"^\s*(?:\d+[.)]|[-*•])\s+(\S.*?)\s*$")
@@ -43,21 +44,25 @@ def run_knowledge_agent(
     retries: Optional[int] = 3,
     model: Optional[llm.LLMModel] = None,
     max_workers: int = 1,
-    **prompt_args
+    **prompt_args,
 ) -> List[str]:
     """Gather knowledge with one initial web agent, then `deep_dive_topics` web agents
     per round for `deep_dive_rounds` rounds. Up to `max_workers` agents of a round run
     at the same time."""
     if model is None:
         model = llm.get_default_llm()
+    ui.step("First sweep (1 web agent)")
+    agent_label.set("sweep")
     initial_agent_chain = build_web_agent_func()
     initial_info_chunk = run_chain_with_retries(
         initial_agent_chain,
         retries,
         input=knowledge_agent_constants.INITIAL_WEB_AGENT_PROMPT.format(gather_prompt=gather_prompt),
     )
+    agent_label.set("")
+    ui.ok("First sweep done")
     knowledge_chunks = [initial_info_chunk]
-    for _ in range(deep_dive_rounds):
+    for round_no in range(1, deep_dive_rounds + 1):
         round_knowlege = "\n\n".join(knowledge_chunks)
         deep_dive_area_prompt = knowledge_agent_constants.DEEP_DIVE_LIST_PROMPT.format(
             num_topics=deep_dive_topics, gather_prompt=gather_prompt, current_knowlege=round_knowlege, **prompt_args
@@ -65,16 +70,23 @@ def run_knowledge_agent(
         deep_dive_list = model.invoke(deep_dive_area_prompt).content
         deep_dive_areas = parse_topics(deep_dive_list)[:deep_dive_topics]
         if not deep_dive_areas:
-            print("Failed to parse topics", deep_dive_list)
+            ui.warn("The model returned no topic list. Deep-dive rounds stop here.")
+            ui.detail(deep_dive_list[:500])
             break
+        ui.step(f"Deep-dive round {round_no}/{deep_dive_rounds}: {len(deep_dive_areas)} topics")
+        ui.bullet_list(deep_dive_areas)
+        labels = {topic: f"{round_no}.{i}" for i, topic in enumerate(deep_dive_areas, 1)}
 
         def run_topic(deep_dive_topic: str) -> str:
+            agent_label.set(labels[deep_dive_topic])
             deep_dive_web_agent_prompt = knowledge_agent_constants.DEEP_DIVE_WEB_AGENT_PROMPT.format(
                 gather_prompt=gather_prompt,
                 current_knowlege=round_knowlege,
                 deep_dive_topic=deep_dive_topic,
             )
-            return run_chain_with_retries(build_web_agent_func(), retries, input=deep_dive_web_agent_prompt)
+            result = run_chain_with_retries(build_web_agent_func(), retries, input=deep_dive_web_agent_prompt)
+            ui.ok(f"{ui.style(labels[deep_dive_topic], 'dim')} {short(deep_dive_topic, 90)}")
+            return result
 
         with ThreadPoolExecutor(max_workers=max(max_workers, 1)) as pool:
             knowledge_chunks.extend(pool.map(run_topic, deep_dive_areas))

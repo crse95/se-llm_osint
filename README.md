@@ -67,26 +67,26 @@ Vorgehen:
 5. Optional: Wenn Sie ein höheres Ratenlimit bei Jina Reader brauchen, setzen Sie `JINA_API_KEY=`. Ohne Schlüssel nimmt Jina Reader 20 Anfragen pro Minute an. Mit einem kostenlosen Schlüssel nimmt Jina Reader 500 Anfragen pro Minute an.
 6. Optional: Wenn Sie andere Dienste zum Abrufen der Seiten wollen, setzen Sie `LLM_OSINT_FETCHERS`. Der Standardwert ist `jina,scrapingbee`. Wenn Sie nur ScrapingBee nutzen wollen, setzen Sie `LLM_OSINT_FETCHERS=scrapingbee`.
 
-Ergebnis: `python examples/person_lookup.py --help` zeigt die Optionen.
+Ergebnis: `llm-osint --help` zeigt die Optionen. `python -m llm_osint` und `python examples/person_lookup.py` haben dieselbe Funktion.
 
 Das Paket braucht langchain unter Version 1.0. Die Datei `requirements.txt` legt diese Grenze fest.
 
 ## Personensuche ausführen
 
-Das Skript `examples/person_lookup.py` sammelt Angaben über eine Person. Es beantwortet auf Wunsch auch eine Frage zu dieser Person. Der vollständige Code liegt in [/examples](examples).
+Der Befehl `llm-osint` sammelt Angaben über eine Person. Danach beantwortet er Ihre Fragen zu dieser Person. Der Code liegt in [llm_osint/cli.py](llm_osint/cli.py).
 
 Vorgehen:
 
-1. Starten Sie das Skript mit dem Namen der Person:
+1. Starten Sie einen kleinen ersten Lauf mit dem Namen der Person:
 
    ```bash
-   python examples/person_lookup.py "Shrivu Shankar" --ask "Create a markdown resume."
+   llm-osint "Shrivu Shankar" --topics 3 --rounds 1
    ```
 
 2. Wenn der Name häufig ist, ergänzen Sie bekannte Angaben mit `--anchor`:
 
    ```bash
-   python examples/person_lookup.py "John Smith" --anchor "ML engineer in Austin, TX"
+   llm-osint "John Smith" --anchor "ML engineer in Austin, TX"
    ```
 
 Ergebnis: Das Skript schreibt diese Dateien in das Arbeitsverzeichnis:
@@ -94,13 +94,33 @@ Ergebnis: Das Skript schreibt diese Dateien in das Arbeitsverzeichnis:
 - `<name>.facts.md`: die geprüften Angaben mit ihren Quellen. Siehe Abschnitt [Prüfung der Angaben](#prüfung-der-angaben).
 - `<name>.txt`: die Rohnotizen der Web-Agenten.
 
-Mit `--ask` zeigt das Skript zusätzlich die Antwort. Die Antwort nennt die Quell-URLs.
+3. Geben Sie nach dem Lauf eine Frage an der Eingabeaufforderung `?` ein und drücken Sie die Eingabetaste. Zum Beenden drücken Sie die Eingabetaste in einer leeren Zeile.
+4. Wenn Sie nur eine Frage beantworten lassen wollen, verwenden Sie `--ask`:
+
+   ```bash
+   llm-osint "Shrivu Shankar" --ask "Create a markdown resume."
+   ```
+
+Die Antwort nennt die Quell-URLs.
+
+### Ausgabe im Terminal
+
+Der Befehl zeigt die Arbeit in Schritten:
+
+1. **Plan**: die Anzahl der Web-Agenten, die Werkzeugaufrufe, der Suchanbieter und die Dienste zum Abrufen der Seiten. Wenn der Lauf mehr als 10 Web-Agenten hat, fragt der Befehl nach einer Bestätigung. `--yes` überspringt diese Frage.
+2. **First sweep** und **Deep-dive round**: die Themen jeder Runde, und eine Zeile für jede Suche (`⌕`) und jede Seite (`↳`, mit der Anzahl der Angaben). Die Marke in Klammern ist der Web-Agent. Zum Beispiel ist `[2.4]` Runde 2, Thema 4.
+3. **Research done**: die Anzahl der Suchen, Seiten, Angaben und Passagen.
+4. **Verifying**: die Anzahl der Angaben in jedem Abschnitt des Berichts, und die Dateinamen.
+5. **Answer**: die Antwort in einem Rahmen.
+
+Wenn ein Schlüssel fehlt, stoppt der Befehl vor dem Lauf und zeigt den fehlenden Schlüssel. Strg+C stoppt den Lauf. Wenn Sie das vollständige Protokoll der LangChain-Agenten sehen wollen, verwenden Sie `--verbose`. Wenn Sie die Zeilen für Suchen und Seiten ausblenden wollen, verwenden Sie `--quiet`. Für eine Ausgabe ohne Farben verwenden Sie `--no-color` oder setzen `NO_COLOR=1`.
 
 ### Optionen
 
 | Option | Standardwert | Funktion |
 | --- | --- | --- |
-| `--ask QUESTION` | keiner | Beantwortet eine Frage mit den geprüften Angaben. |
+| `--ask QUESTION` | keiner | Beantwortet diese Frage mit den geprüften Angaben und stoppt dann. |
+| `--no-chat` | aus | Zeigt nach dem Lauf keine Eingabeaufforderung für Fragen. |
 | `--anchor TEXT` | keiner | Bekannte Angaben, die die Person kennzeichnen. Die Web-Agenten und die Prüfung verwerfen damit Seiten über andere Personen mit demselben Namen. |
 | `--topics N` | 15 | Anzahl der Web-Agenten für Vertiefungsthemen je Runde. |
 | `--rounds N` | 3 | Anzahl der Vertiefungsrunden. Die Standardwerte starten 1 + 15 × 3 = 46 Web-Agenten. |
@@ -110,6 +130,11 @@ Mit `--ask` zeigt das Skript zusätzlich die Antwort. Die Antwort nennt die Quel
 | `--refresh` | aus | Sucht erneut und ergänzt die gespeicherten Angaben um neue Angaben. |
 | `--passages N` | 12 | Anzahl der Seitenpassagen, die `--ask` für die Frage abruft. `0` nutzt nur die geprüften Angaben. |
 | `--no-cache` | aus | Liest und schreibt in diesem Lauf keinen API-Cache. |
+| `--out DIR` | `.` | Ordner für die Berichtsdateien. |
+| `-y`, `--yes` | aus | Startet einen großen Lauf ohne Bestätigung. |
+| `-q`, `--quiet` | aus | Zeigt keine Zeile für jede Suche und jede Seite. |
+| `-v`, `--verbose` | aus | Zeigt zusätzlich das vollständige Protokoll der LangChain-Agenten und die Cache-Nutzung. |
+| `--no-color` | aus | Zeigt keine Farben. |
 
 Verringern Sie `--topics`, `--rounds` und `--max-iterations`, um die API-Kosten zu senken.
 
@@ -261,7 +286,8 @@ Löschen Sie die Datei `cache.sqlite3`, wenn Sie auch die gespeicherten Angaben 
 | `Unknown search provider '...'; use 'serper' or 'keenable'` | `LLM_OSINT_SEARCH_PROVIDER` hat einen falschen Wert. | Setzen Sie den Wert auf `serper` oder `keenable`. |
 | `No module named 'langchain.utilities'` | langchain 1.0 oder neuer ist installiert. | Führen Sie `pip install -r requirements.txt` aus. |
 | `Could not read '<URL>': jina: ...; scrapingbee: ...` | Kein Dienst konnte die Seite abrufen. Die Meldung zeigt den Fehler jedes Diensts. Der Web-Agent versucht einen anderen Link. | Wenn alle Seiten scheitern: Setzen Sie `SCRAPINGBEE_API_KEY`. Wenn Jina Reader `429` meldet: Setzen Sie `JINA_API_KEY`. |
-| `Failed to parse topics` | Das Modell hat keine Themenliste zurückgegeben. Das Skript beendet die Vertiefungsrunden. | Starten Sie das Skript erneut mit `--refresh`. |
+| `The model returned no topic list. Deep-dive rounds stop here.` | Das Modell hat keine Themenliste zurückgegeben. Der Befehl beendet die Vertiefungsrunden. | Starten Sie den Befehl erneut mit `--refresh`. |
+| `✗ ... is not set.` | Vor dem Lauf fehlt ein API-Schlüssel. Der Befehl startet keine Web-Agenten. | Setzen Sie den genannten Schlüssel. |
 
 ## Kosten
 
