@@ -7,7 +7,8 @@ LLMModel = BaseChatModel
 # and `stop` sequences, so neither is set here (the tool-calling agent in
 # web_agent.py drives the model with native function calling, not stop tokens).
 default_fast_llm_options = dict(model="gpt-5.4-mini", request_timeout=120, max_retries=10)
-default_llm_options = dict(model="gpt-5.5", request_timeout=120, max_retries=10)
+# High reasoning effort: more reasoning tokens per agent step, for better search plans and synthesis.
+default_llm_options = dict(model="gpt-5.5", reasoning_effort="high", request_timeout=300, max_retries=10)
 
 
 def get_default_fast_llm() -> LLMModel:

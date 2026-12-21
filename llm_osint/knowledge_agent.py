@@ -1,18 +1,38 @@
+from concurrent.futures import ThreadPoolExecutor
 from typing import List, Callable, Optional
+import re
 
 from langchain.agents.agent import AgentExecutor
 from llm_osint import knowledge_agent_constants, llm
 
+# A list item: "1. x", "1) x", "- x", "* x" or "• x".
+_TOPIC_LINE = re.compile(r"^\s*(?:\d+[.)]|[-*•])\s+(\S.*?)\s*$")
+
 
 def run_chain_with_retries(agent_chain: AgentExecutor, retries: int, **agent_run_kwargs) -> str:
     exception = None
-    for _ in range(retries):
+    for _ in range(max(retries, 1)):
         try:
             result = agent_chain.invoke(agent_run_kwargs)
             return result["output"] if isinstance(result, dict) else result
         except Exception as e:
             exception = e
     raise exception
+
+
+def parse_topics(text: str) -> List[str]:
+    """Get the items of a numbered or bulleted list. Skips other lines and duplicates."""
+    topics = []
+    seen = set()
+    for line in text.splitlines():
+        match = _TOPIC_LINE.match(line)
+        if not match:
+            continue
+        topic = match.group(1)
+        if topic.lower() not in seen:
+            seen.add(topic.lower())
+            topics.append(topic)
+    return topics
 
 
 def run_knowledge_agent(
@@ -22,8 +42,12 @@ def run_knowledge_agent(
     deep_dive_rounds: int,
     retries: Optional[int] = 3,
     model: Optional[llm.LLMModel] = None,
+    max_workers: int = 1,
     **prompt_args
 ) -> List[str]:
+    """Gather knowledge with one initial web agent, then `deep_dive_topics` web agents
+    per round for `deep_dive_rounds` rounds. Up to `max_workers` agents of a round run
+    at the same time."""
     if model is None:
         model = llm.get_default_llm()
     initial_agent_chain = build_web_agent_func()
@@ -39,22 +63,19 @@ def run_knowledge_agent(
             num_topics=deep_dive_topics, gather_prompt=gather_prompt, current_knowlege=round_knowlege, **prompt_args
         )
         deep_dive_list = model.invoke(deep_dive_area_prompt).content
-        try:
-            deep_dive_areas = [v.split(". ", 1)[1] for v in deep_dive_list.strip().split("\n")]
-        except IndexError:
+        deep_dive_areas = parse_topics(deep_dive_list)[:deep_dive_topics]
+        if not deep_dive_areas:
             print("Failed to parse topics", deep_dive_list)
             break
-        for deep_dive_topic in deep_dive_areas:
+
+        def run_topic(deep_dive_topic: str) -> str:
             deep_dive_web_agent_prompt = knowledge_agent_constants.DEEP_DIVE_WEB_AGENT_PROMPT.format(
                 gather_prompt=gather_prompt,
                 current_knowlege=round_knowlege,
                 deep_dive_topic=deep_dive_topic,
             )
-            agent_chain = build_web_agent_func()
-            info_chunk = run_chain_with_retries(
-                agent_chain,
-                retries,
-                input=deep_dive_web_agent_prompt,
-            )
-            knowledge_chunks.append(info_chunk)
+            return run_chain_with_retries(build_web_agent_func(), retries, input=deep_dive_web_agent_prompt)
+
+        with ThreadPoolExecutor(max_workers=max(max_workers, 1)) as pool:
+            knowledge_chunks.extend(pool.map(run_topic, deep_dive_areas))
     return knowledge_chunks

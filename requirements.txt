@@ -1,7 +1,7 @@
-langchain
+langchain<1
 openai
 black
 requests
 bs4
-langchain-community
-langchain-openai
+langchain-community<1
+langchain-openai<1
