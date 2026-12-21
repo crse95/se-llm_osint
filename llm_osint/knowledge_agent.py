@@ -14,7 +14,16 @@ def run_chain_with_retries(agent_chain: AgentExecutor, retries: int, **agent_run
     for _ in range(max(retries, 1)):
         try:
             result = agent_chain.invoke(agent_run_kwargs)
-            return result["output"] if isinstance(result, dict) else result
+            output = result["output"] if isinstance(result, dict) else result
+            if isinstance(result, dict):
+                steps = result.get("intermediate_steps") or []
+                # Tool-happy models (e.g. Mistral) can hit max_iterations without
+                # writing a final summary. The tool observations are already
+                # digested extractions, so salvage them as the knowledge chunk
+                # instead of the useless "Agent stopped due to max iterations.".
+                if "max iterations" in str(output).lower() and steps:
+                    output = "\n\n".join(str(obs) for _, obs in steps)
+            return output
         except Exception as e:
             exception = e
     raise exception
@@ -62,7 +71,7 @@ def run_knowledge_agent(
         deep_dive_area_prompt = knowledge_agent_constants.DEEP_DIVE_LIST_PROMPT.format(
             num_topics=deep_dive_topics, gather_prompt=gather_prompt, current_knowlege=round_knowlege, **prompt_args
         )
-        deep_dive_list = model.invoke(deep_dive_area_prompt).content
+        deep_dive_list = llm.content_to_text(model.invoke(deep_dive_area_prompt).content)
         deep_dive_areas = parse_topics(deep_dive_list)[:deep_dive_topics]
         if not deep_dive_areas:
             print("Failed to parse topics", deep_dive_list)

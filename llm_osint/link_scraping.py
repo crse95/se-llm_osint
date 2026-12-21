@@ -10,29 +10,67 @@ MAX_LINK_LEN = 120
 SCRAPE_TIMEOUT = 150
 CHUNK_SEPARATOR = "\n\n"
 
+FIRECRAWL_SCRAPE_URL = "https://api.firecrawl.dev/v2/scrape"
+
+
+def _get_scrape_provider() -> str:
+    return (os.environ.get("LLM_OSINT_SCRAPE_PROVIDER") or "scrapingbee").lower()
+
+
+def _scrapingbee_scrape(url: str) -> str:
+    resp = requests.get(
+        url="https://app.scrapingbee.com/api/v1/",
+        params={
+            "api_key": os.environ["SCRAPINGBEE_API_KEY"],
+            "url": url,
+            "premium_proxy": "true",
+            "country_code": "us",
+        },
+        timeout=SCRAPE_TIMEOUT,
+    )
+    resp.raise_for_status()
+    return resp.text
+
+
+def _firecrawl_scrape(url: str) -> str:
+    # HTML (not markdown) is requested because the downstream chunking and
+    # link extraction in chunk_and_strip_html work on raw HTML.
+    resp = requests.post(
+        FIRECRAWL_SCRAPE_URL,
+        headers={
+            "Authorization": f"Bearer {os.environ['FIRECRAWL_API_KEY']}",
+            "Content-Type": "application/json",
+        },
+        json={"url": url, "formats": ["html"]},
+        timeout=120,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    if not data.get("success"):
+        raise RuntimeError(data.get("error") or f"Firecrawl scrape failed for {url}")
+    return data["data"]["html"]
+
 
 # Pages change slowly; re-fetch after 30 days.
 @cache_utils.cache_func(ttl=30 * cache_utils.DAY)
 def scrape_text(url: str, retries: int = 2) -> str:
-    """Fetch the raw HTML of `url` through ScrapingBee.
+    """Fetch the raw HTML of `url` through ScrapingBee or Firecrawl.
 
-    Raises on network errors and HTTP error codes, so an error page is never
-    parsed as content or cached. Client errors (4xx, except 429) are not retried.
+    The provider is read from LLM_OSINT_SCRAPE_PROVIDER ("scrapingbee", the
+    default, or "firecrawl"). Raises on network errors and HTTP error codes,
+    so an error page is never parsed as content or cached. Client errors
+    (4xx, except 429) are not retried.
     """
+    provider = _get_scrape_provider()
+    if provider == "firecrawl":
+        fetch = _firecrawl_scrape
+    elif provider == "scrapingbee":
+        fetch = _scrapingbee_scrape
+    else:
+        raise ValueError(f"Unknown scrape provider {provider!r}; use 'scrapingbee' or 'firecrawl'")
     for attempt in range(retries + 1):
         try:
-            resp = requests.get(
-                url="https://app.scrapingbee.com/api/v1/",
-                params={
-                    "api_key": os.environ["SCRAPINGBEE_API_KEY"],
-                    "url": url,
-                    "premium_proxy": "true",
-                    "country_code": "us",
-                },
-                timeout=SCRAPE_TIMEOUT,
-            )
-            resp.raise_for_status()
-            return resp.text
+            return fetch(url)
         except requests.RequestException as e:
             status = getattr(getattr(e, "response", None), "status_code", None)
             if attempt == retries or (status is not None and 400 <= status < 500 and status != 429):
