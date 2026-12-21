@@ -22,6 +22,8 @@ The most obvious use for something like this is to have it "google" someone and 
 
 Search depth options (defaults in brackets): `--topics` deep-dive agents per round [15], `--rounds` deep-dive rounds [3], `--workers` agents that run at the same time [5], `--max-iterations` tool calls per agent [30]. The defaults start 1 + 15 × 3 = 46 web agents. Lower them to reduce API cost.
 
+Fact verification: `read_link` extracts each fact with its source URL and an exact quote. Facts whose quote is not in the page text are dropped. After the search, the facts are grouped and checked. A fact on 2 or more independent websites is "corroborated". Facts where sources disagree are "conflicts". Facts that are likely about a different person with the same name are "excluded". Use `--anchor "known facts"` (for example `--anchor "ML engineer in Austin, TX"`) to make this check better. The script writes the report to `<name>.facts.md`. `--ask` answers only from this report and cites the source URLs. The raw notes of the agents are in `<name>.txt`.
+
 <details>
 <summary>Write their top 3 most likely myers-briggs types with levels of confidence.</summary>
 
