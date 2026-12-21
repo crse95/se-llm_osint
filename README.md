@@ -8,7 +8,7 @@ _As seen on [The Wall Street Journal](https://archive.ph/p8XyR) "Generative AI C
 
 ## Examples
 
-See the full code in [/examples](https://github.com/sshh12/llm_osint/tree/main/examples).
+See the full code in [/examples](examples).
 
 ### Privacy
 
@@ -16,29 +16,32 @@ This tool is spooky good at gathering information from publicly available source
 
 ### Person Lookup
 
-The most obvious use for something like this is to have it "google" someone and then perform an action with this information. In these examples, I used it to research myself and took the first result. **No other additional information was given to the script beyond the command below**. For common names, disambiguation can be done like `John Smith (the Texas Musician)`.
+The most obvious use for something like this is to have it "google" someone and then perform an action with this information. In these examples, I used it to research myself and took the first result. **No other additional information was given to the script beyond the command below**.
 
 `$ python examples\person_lookup.py "Shrivu Shankar" --ask $QUESTION`
 
-Search depth options (defaults in brackets): `--topics` deep-dive agents per round [15], `--rounds` deep-dive rounds [3], `--workers` agents that run at the same time [5], `--max-iterations` tool calls per agent [30]. The defaults start 1 + 15 × 3 = 46 web agents. Lower them to reduce API cost.
+For common names, give known facts with `--anchor`, for example `--anchor "ML engineer in Austin, TX"`. The search agents and the verification step use them to reject pages about other people with the same name.
 
-Fact verification: `read_link` extracts each fact with its source URL and an exact quote. Facts whose quote is not in the page text are dropped. After the search, the facts are grouped and checked. A fact on 2 or more independent websites is "corroborated". Facts where sources disagree are "conflicts". Facts that are likely about a different person with the same name are "excluded". Use `--anchor "known facts"` (for example `--anchor "ML engineer in Austin, TX"`) to make this check better. The script writes the report to `<name>.facts.md`. `--ask` answers only from this report and cites the source URLs. The raw notes of the agents are in `<name>.txt`.
+| Option | Default | Effect |
+| --- | --- | --- |
+| `--ask QUESTION` | none | Answer a question from the verified facts. The answer cites source URLs. |
+| `--anchor TEXT` | none | Known facts that identify the person. |
+| `--topics N` | 15 | Deep-dive web agents for each round. |
+| `--rounds N` | 3 | Deep-dive rounds. The defaults start 1 + 15 × 3 = 46 web agents. |
+| `--workers N` | 5 | Web agents that run at the same time. |
+| `--max-iterations N` | 30 | Tool calls for each web agent. |
+| `--max-age DAYS` | 30 | Reuse the stored facts if the last run is newer than this. |
+| `--refresh` | off | Always search again, and add the new facts to the stored facts. |
+| `--no-cache` | off | Do not read or write the API cache for this run. |
 
-Caching: all API results go into one SQLite database, `~/.cache/llm_osint/cache.sqlite3`. Set `LLM_OSINT_CACHE_DIR` to use a different folder. The cache is shared by all runs, whatever the working directory is.
+Output files, in the working directory:
 
-| Data | Kept for |
-| --- | --- |
-| Search results (Serper, Keenable) | 7 days |
-| Scraped pages (ScrapingBee) | 30 days |
-| LLM replies (extraction, verification, `--ask`) | no limit. The key holds the prompt, the model name and its settings. |
+- `<name>.facts.md`: the verified facts with their sources (see [Fact verification](#fact-verification)).
+- `<name>.txt`: the raw notes of the web agents.
 
-The facts of each subject are also stored. If the last run for the same name and `--anchor` is newer than `--max-age` days (default 30), the script reuses the stored facts and starts no web agents. `--refresh` searches again: the agents get the known facts so that they look for new information, and the new facts are added to the stored ones. Verification runs again only for the fields that changed. `--no-cache` turns off the API cache for one run.
+Lower `--topics`, `--rounds` and `--max-iterations` to reduce API cost.
 
-```bash
-python -m llm_osint.cache_utils stats            # entries and size by namespace
-python -m llm_osint.cache_utils prune            # delete expired entries
-python -m llm_osint.cache_utils clear [NAME]     # delete API cache entries (stored facts are kept)
-```
+The examples below were made with the original GPT-4 version of this project, before fact verification was added.
 
 <details>
 <summary>Write their top 3 most likely myers-briggs types with levels of confidence.</summary>
@@ -280,7 +283,9 @@ Happy coding (and chewing)! 😃
 
 I initally tried to do this completely end-to-end as the default langchain zero shot agent. Essentially I asked GPT "Given these tools, find information about XYZ then answer these questions". However, in practice this agent ran very "greedy" in that it would webscrape the bare minimum amount of information and return early with an answser. No amount of prompt tweaking seems to fix this so I decided to split the OSINT task into small "web agents" for specific information gathering orchestrated by a "knowledge agent".
 
-The knowledge agent is given a "gather" prompt which guides it to simply accumulate as much information as possible. It first spawns an initial web agent which does a general search for the obvious information (e.g. googling a name) and reading first-degree webpages. The results of the initial web agent are then run through a prompt to find "deep dive" areas that it should look more into. For each of these deep dive areas, a new web agent is spawned to gather information. The results of these deep dive web agents are then concatenated and the process repeats for N deep dive rounds. The full knowledge base is then fed as context for a final question about the topic.
+The knowledge agent is given a "gather" prompt which guides it to simply accumulate as much information as possible. It first spawns an initial web agent which does a general search for the obvious information (e.g. googling a name) and reading first-degree webpages. The results of the initial web agent are then run through a prompt to find "deep dive" areas that it should look more into. For each of these deep dive areas, a new web agent is spawned to gather information. The web agents of a round run in parallel (`--workers`). Their results are concatenated and the process repeats for N deep dive rounds.
+
+Each web agent is a tool-calling agent. While the agents read pages, every fact that they find is recorded with its source URL. After the last round, these facts are verified. The final question is answered only from the verified facts, not from the raw agent notes.
 
 <img width="375" alt="chrome_40m5u5PTZY" src="https://user-images.githubusercontent.com/6625384/232329909-0af89f65-dea1-4391-aea3-2023e63b7fa4.png">
 
@@ -291,10 +296,10 @@ The knowledge agent is given a "gather" prompt which guides it to simply accumul
 
 1. Initial web agent: "Learn as much as you can about person given these tools"
 2. Knowledge agent: "Given what you have learned, list more areas to deep dive into"
-3. Deep dive web agent A: "Learn as much as you can about person, specifically deep dive in to topic A given these tools"
-4. Deep dive web agent B: "Learn as much as you can about person, specifically deep dive in to topic B given these tools"
-5. Deep dive web agent C: "Learn as much as you can about person, specifically deep dive in to topic C given these tools"
-6. Knowledge agent: "Given what you have learned {initial, A, B, C}, Write a summary about this person"
+3. Deep dive web agents A, B and C, in parallel: "Learn as much as you can about person, specifically deep dive in to topic A (B, C) given these tools"
+4. Steps 2 and 3 repeat for each round.
+5. Verification: group the recorded facts, find conflicts and facts about other people, and count the independent sources of each fact.
+6. Answer: "Given these verified facts with sources, write a summary about this person. Cite the sources."
 
 ### Tools
 
@@ -302,32 +307,91 @@ Note: Tools are only provided to the web agent.
 
 #### Search
 
-The web agent is given a "Search(search term)" tool to gather information about a specific term. This uses the serper API (i.e. google search API) to find relevent links. This is essentially the built-in langchain tool with a patch to also return the raw links found in the results.
+The web agent is given a `search_term` tool to gather information about a specific term. By default this uses the serper API (i.e. google search API). It returns 20 results for each query, with their links. A failed search returns an error message to the agent, so the agent can try a different query.
 
 #### Read Link
 
-Rather than having a "linkedin tool", a "twitter tool", etc. I want the web agent to be able to easily scrape pages in a generic way. To achieve this I created a tool "ReadLink(link)" that allows the agent to read an arbitrary link.
+Rather than having a "linkedin tool", a "twitter tool", etc. I want the web agent to be able to easily scrape pages in a generic way. To achieve this I created a tool `read_link` that allows the agent to read an arbitrary link.
 
 The MVP of this was to run a `requests.get()` and just dump the raw html back to the agent. This broke because:
 
 1. Pages like linkedin often block bot requests or require JS render. To resolve this, I switched to "scrapingbee" as pay-to-scrape service which can reliably bypass nearly any bot detection and perform JS rendering.
-2. The HTML is just too much for the web agent too work with and eats away GPT-4 token costs. To resolve this I switched to the chunk+summarize method below.
+2. The HTML is just too much for the web agent too work with and eats away token costs. To resolve this I switched to the chunk + extract method below.
 
-##### Chunk + Summarize
+##### Chunk + Extract
 
-To reduce the token count of the responses, I split it into chunks based on a recursive split of the time tree. Starting with the root, if the current DOM element has < X tokens then I call it a chunk, if it has more then I continue to split it. For each chunk, the html is stripped to just text and run through GPT to summarize and extract content. The extraction prompt is aware of the context of the webscraping in an attempt to pull out only the most useful information. These extracted chunks are then fed back into GPT to summarize the data into a digestable format for the web agent to incorprate into it's information gathering. In the code, this is framework is referred to as an "LLM map reduce".
+The HTML is split into chunks of at most 4,000 characters, by a recursive split of the DOM tree. If an element is too large, it is split into its children, text nodes included. Text that has no child elements is split at word boundaries, so no page text is lost.
 
-<img width="231" alt="chrome_VODSJ8f4U3" src="https://user-images.githubusercontent.com/6625384/232262181-2d904205-c9cd-44e7-b70a-f10e2c988bb7.png">
+The fast model reads each chunk in parallel and returns facts as JSON: field, value, and an exact quote from the text. The code then:
+
+1. Drops each fact whose quote is not in the chunk text. This removes values that the model made up.
+2. Makes relative links absolute.
+3. Removes duplicate facts.
+
+The web agent gets the facts and links as a short list. All facts also go into a shared fact store, with the source URL.
+
+### Fact Verification
+
+After the search, the facts are grouped by field. For each field, the main model:
+
+- groups values that mean the same thing ("Austin, TX" and "Austin, Texas");
+- marks values that contradict each other (for example two different employers);
+- marks values that are likely about a different person with the same name. `--anchor` helps here.
+
+The code then counts the independent websites for each value. Subdomains count as one website (`uk.linkedin.com` = `linkedin.com`). The report `<name>.facts.md` has four sections:
+
+| Section | Meaning |
+| --- | --- |
+| Corroborated | 2 or more independent websites state the fact. |
+| Single source | Only 1 website states the fact. It is less certain. |
+| Conflicts | Sources disagree. The report gives all values with their sources. |
+| Excluded | The fact is likely about a different person. `--ask` does not use it. |
+
+If the model leaves out a value or returns invalid JSON, the value stays in the report without the identity and conflict checks. Its section then depends only on its number of sources. No fact is lost.
+
+Limits:
+
+- Facts that the agents saw only in search result snippets are not verified, and `--ask` does not use them. They are in `<name>.txt`.
+- Two websites that copy the same text count as 2 sources.
+- Conflicts are found only between values of the same field name.
+
+### Caching
+
+All API results go into one SQLite database: `~/.cache/llm_osint/cache.sqlite3`, or `$LLM_OSINT_CACHE_DIR/cache.sqlite3`. All runs share it, whatever the working directory is. Values are stored as JSON. Errors are never cached.
+
+| Data | Kept for |
+| --- | --- |
+| Search results (Serper, Keenable) | 7 days |
+| Scraped pages (ScrapingBee) | 30 days |
+| LLM replies (extraction, verification, `--ask`) | No limit. The key holds the prompt, the model name and its settings, so a reply from one model is never used for another. |
+
+The facts of each subject (name + `--anchor`) are also stored, in the same database:
+
+- If the last run is newer than `--max-age` days, the script reuses the stored facts and starts no web agents.
+- With `--refresh`, the web agents get the known facts, so they look for new information. The new facts are added to the stored ones.
+- Verification is cached for each field. Only fields with new values or new sources cause new LLM calls.
+
+The tool-calling steps of the web agents are not cached, because they are not deterministic.
+
+Cache maintenance:
+
+```bash
+python -m llm_osint.cache_utils stats            # entries and size by namespace
+python -m llm_osint.cache_utils prune            # delete expired entries
+python -m llm_osint.cache_utils clear [NAME]     # delete API cache entries (stored facts are kept)
+```
 
 ### Costs
 
 The costs vary based on the amount of googlable information, the size of webpages, and the general curiosity of the LLM on certain topic.
 
-In experimation using GPT-4 as the primary driver of the knowledge and web agents and GPT-3.5 as backend of the webscraping tool, this costs ~$1/web agent task. If you did 2 rounds of 10 deep dive agents, it would come out to around $21. If given a generic enough gather prompt, the knowledge base can be re-used for additional questions making this mostly one-time cost per search topic.
+In the original version, with GPT-4 for the agents and GPT-3.5 for the scraping tool, one web agent task cost about $1. The current defaults use more: 46 web agents instead of 21, 30 tool calls for each agent instead of 15, and high reasoning effort for the main model. Costs for the current models were not measured. Use the options above to limit them.
+
+The cache makes repeated work cheaper. A second run for the same subject within `--max-age` days only verifies and answers, and those calls are cached too. So new questions about a known subject cost one LLM call each.
 
 ## Install
 
-1. pip install `git+https://github.com/sshh12/llm_osint`
+1. `pip install git+https://github.com/crse95/se-llm_osint`
 2. Environment Setup
 
 ```
@@ -339,3 +403,25 @@ SCRAPINGBEE_API_KEY=
 Note: Both serper and scraping bee provide free trial usage of the APIs that should be good enough to run this a few times.
 
 Optional: to search with [Keenable](https://docs.keenable.ai) instead of serper, set `LLM_OSINT_SEARCH_PROVIDER=keenable` and `KEENABLE_API_KEY=` (or call `get_search_tool(provider="keenable")`). Serper stays the default.
+
+Optional: set `LLM_OSINT_CACHE_DIR=` to keep the cache in a different folder.
+
+The code needs langchain below 1.0. `requirements.txt` pins this.
+
+### Models
+
+| Use | Model | Settings |
+| --- | --- | --- |
+| Web agents, verification, `--ask` | `gpt-5.5` | `reasoning_effort="high"` |
+| Page extraction | `gpt-5.4-mini` | default |
+
+Change them in `llm_osint/llm.py`.
+
+## Development
+
+Run the tests. They make no network calls.
+
+```bash
+pip install -r requirements.txt pytest
+python -m pytest
+```
