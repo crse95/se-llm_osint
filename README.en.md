@@ -67,26 +67,26 @@ Procedure:
 5. Optional: To get a higher rate limit at Jina Reader, set `JINA_API_KEY=`. Without a key, Jina Reader accepts 20 requests per minute. With a free key, it accepts 500 requests per minute.
 6. Optional: To change the page fetchers, set `LLM_OSINT_FETCHERS`. The default is `jina,scrapingbee`. To use only ScrapingBee, set `LLM_OSINT_FETCHERS=scrapingbee`.
 
-Result: `python examples/person_lookup.py --help` shows the options.
+Result: `llm-osint --help` shows the options. `python -m llm_osint` and `python examples/person_lookup.py` do the same.
 
 The package needs langchain below version 1.0. The file `requirements.txt` sets this limit.
 
 ## Run a person lookup
 
-The script `examples/person_lookup.py` collects information about one person. It can also answer a question about this person. The full code is in [/examples](examples).
+The command `llm-osint` collects information about one person. Then it answers your questions about this person. The code is in [llm_osint/cli.py](llm_osint/cli.py).
 
 Procedure:
 
-1. Run the script with the name of the person:
+1. Do a small first run with the name of the person:
 
    ```bash
-   python examples/person_lookup.py "Shrivu Shankar" --ask "Create a markdown resume."
+   llm-osint "Shrivu Shankar" --topics 3 --rounds 1
    ```
 
 2. If the name is common, add known facts with `--anchor`:
 
    ```bash
-   python examples/person_lookup.py "John Smith" --anchor "ML engineer in Austin, TX"
+   llm-osint "John Smith" --anchor "ML engineer in Austin, TX"
    ```
 
 Result: The script writes these files to the working directory:
@@ -94,13 +94,33 @@ Result: The script writes these files to the working directory:
 - `<name>.facts.md`: the verified facts with their sources. See [Fact verification](#fact-verification).
 - `<name>.txt`: the raw notes of the web agents.
 
-With `--ask`, the script also shows the answer. The answer cites the source URLs.
+3. After the run, type a question at the `?` prompt and push Enter. To stop, push Enter on an empty line.
+4. To answer one question and stop, use `--ask`:
+
+   ```bash
+   llm-osint "Shrivu Shankar" --ask "Create a markdown resume."
+   ```
+
+The answer cites the source URLs.
+
+### Terminal output
+
+The command shows the work in steps:
+
+1. **Plan**: the number of web agents, the tool calls, the search provider and the page fetchers. If the run has more than 10 web agents, the command asks you to confirm. `--yes` skips this question.
+2. **First sweep** and **Deep-dive round**: the topics of each round, and one line for each search (`⌕`) and each page (`↳`, with the number of facts). The label in brackets is the web agent, for example `[2.4]` is round 2, topic 4.
+3. **Research done**: the number of searches, pages, facts and passages.
+4. **Verifying**: the number of facts in each section of the report, and the file names.
+5. **Answer**: the answer in a frame.
+
+If a key is missing, the command stops before the run and shows which key to set. Ctrl+C stops the run. To see the full LangChain agent log, use `--verbose`. To hide the lines for searches and pages, use `--quiet`. To show no colors, use `--no-color` or set `NO_COLOR=1`.
 
 ### Options
 
 | Option | Default | Function |
 | --- | --- | --- |
-| `--ask QUESTION` | none | Answer a question from the verified facts. |
+| `--ask QUESTION` | none | Answer this question from the verified facts, then stop. |
+| `--no-chat` | off | Do not show the question prompt after the run. |
 | `--anchor TEXT` | none | Known facts that identify the person. The web agents and the verification use them to reject pages about other persons with the same name. |
 | `--topics N` | 15 | Number of deep-dive web agents in each round. |
 | `--rounds N` | 3 | Number of deep-dive rounds. The defaults start 1 + 15 × 3 = 46 web agents. |
@@ -110,8 +130,42 @@ With `--ask`, the script also shows the answer. The answer cites the source URLs
 | `--refresh` | off | Search again, and add the new facts to the stored facts. |
 | `--passages N` | 12 | Number of page passages that `--ask` gets for the question. `0` uses only the verified facts. |
 | `--no-cache` | off | Do not read or write the API cache in this run. |
+| `--out DIR` | `.` | Folder for the report files. |
+| `-y`, `--yes` | off | Start a large run without confirmation. |
+| `-q`, `--quiet` | off | Do not show a line for each search and page. |
+| `-v`, `--verbose` | off | Also show the full LangChain agent log and the cache use. |
+| `--no-color` | off | Show no colors. |
 
 To decrease the API cost, decrease `--topics`, `--rounds` and `--max-iterations`.
+
+## Use the web UI
+
+The web UI does the same work as `llm-osint` in the browser. It runs on your computer only.
+
+Procedure:
+
+1. Start the server:
+
+   ```bash
+   llm-osint-web
+   ```
+
+2. The browser opens `http://127.0.0.1:8765`. If it does not open, open this address yourself.
+3. Enter the name, and optionally the known facts. Start small: 3 topics and 1 round.
+4. Click **Start research**. The tab **Progress** shows the topics of each round, the counters and each search and page. To stop the run, click **Stop**.
+5. When the run is done, the tab **Facts** shows the verified facts by field. The bars show the number of websites that state a fact. Click a status to show or hide it.
+6. In the tab **Ask**, type a question and click **Ask**. The answer cites its sources. Below the answer, you can open the page passages that it used.
+
+Result: The list **Researched** shows all persons with stored facts. Click a name to see its facts again or to ask more questions.
+
+| Option | Default | Function |
+| --- | --- | --- |
+| `--port N` | 8765 | Port on 127.0.0.1. |
+| `--out DIR` | `reports` | Folder for the report files. |
+| `--no-browser` | off | Do not open the browser. |
+| `-q`, `--quiet` | off | Do not show a line for each search and page in the terminal. |
+
+The server accepts only requests to `127.0.0.1` or `localhost`. It runs one research job at a time. The web form limits a run to 30 topics, 5 rounds, 10 parallel agents and 60 tool calls per agent. To stop the server, push Ctrl+C in the terminal.
 
 ## Examples
 
@@ -499,7 +553,8 @@ To delete the stored facts too, delete the file `cache.sqlite3`.
 | `Unknown search provider '...'; use 'serper' or 'keenable'` | `LLM_OSINT_SEARCH_PROVIDER` has a wrong value. | Set it to `serper` or `keenable`. |
 | `No module named 'langchain.utilities'` | langchain 1.0 or newer is installed. | Run `pip install -r requirements.txt`. |
 | `Could not read '<URL>': jina: ...; scrapingbee: ...` | No fetcher could get the page. The message shows the error of each fetcher. The web agent tries a different link. | If all pages fail: set `SCRAPINGBEE_API_KEY`. If Jina Reader shows `429`, set `JINA_API_KEY`. |
-| `Failed to parse topics` | The model returned no topic list. The script stops the deep-dive rounds. | Run the script again with `--refresh`. |
+| `The model returned no topic list. Deep-dive rounds stop here.` | The model returned no topic list. The command stops the deep-dive rounds. | Run the command again with `--refresh`. |
+| `✗ ... is not set.` | An API key is missing before the run. The command starts no web agents. | Set the key that the message names. |
 
 ## Costs
 

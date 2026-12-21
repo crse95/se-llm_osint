@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>llm-osint</title>
+<style>
+:root {
+  --paper: #F3F5F7;
+  --surface: #FFFFFF;
+  --ink: #17202B;
+  --muted: #5D6878;
+  --line: #D9DEE5;
+  --accent: #2B4CC4;
+  --accent-ink: #FFFFFF;
+  --corroborated: #13795B;
+  --single: #A86A00;
+  --conflict: #B4233C;
+  --excluded: #7C8593;
+  --serif: Charter, "Iowan Old Style", "Bitstream Charter", Cambria, Georgia, serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #12161C; --surface: #1A2029; --ink: #E6EAF0; --muted: #97A1AF; --line: #2A323D;
+    --accent: #7C97FF; --accent-ink: #0E1320;
+    --corroborated: #4CC89B; --single: #E2A93B; --conflict: #F0697F; --excluded: #8C96A5;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--paper); color: var(--ink); font: 15px/1.5 var(--sans); }
+a { color: var(--accent); text-underline-offset: 2px; }
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.app { display: grid; grid-template-columns: 300px 1fr; min-height: 100vh; }
+
+/* Rail */
+.rail { border-right: 1px solid var(--line); padding: 22px 20px; display: flex; flex-direction: column; gap: 26px; background: var(--surface); }
+.brand { font: 600 17px/1 var(--serif); letter-spacing: .01em; }
+.brand small { display: block; font: 13px/1.4 var(--sans); color: var(--muted); margin-top: 6px; letter-spacing: 0; }
+.rail h2 { font: 600 15px/1.3 var(--sans); margin: 0 0 10px; }
+.field { display: grid; gap: 4px; margin-bottom: 12px; }
+.field label { font-size: 13px; color: var(--muted); }
+.field input, .field select, textarea {
+  width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper);
+}
+.field input:focus, textarea:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+details.more summary { cursor: pointer; font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+.check { display: flex; gap: 8px; align-items: center; font-size: 14px; margin-bottom: 12px; }
+.estimate { font-size: 13px; color: var(--muted); margin: 2px 0 12px; }
+.estimate b { color: var(--ink); font-weight: 600; }
+.btn { border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); padding: 8px 14px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn.quiet { background: transparent; color: var(--accent); }
+.btn.danger { border-color: var(--conflict); background: transparent; color: var(--conflict); }
+.btn.wide { width: 100%; }
+.notice { font-size: 13px; padding: 10px 12px; border-left: 3px solid var(--conflict); background: color-mix(in srgb, var(--conflict) 8%, transparent); border-radius: 0 6px 6px 0; }
+.notice p { margin: 0 0 4px; }
+.cases { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.cases button { width: 100%; text-align: left; border: 0; background: transparent; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
+.cases button:hover { background: var(--paper); }
+.cases button[aria-current="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.cases .n { display: block; font-weight: 600; }
+.cases .m { display: block; font-size: 12.5px; color: var(--muted); }
+.empty-list { font-size: 13px; color: var(--muted); }
+
+/* Main */
+main { padding: 34px 44px 60px; max-width: 1080px; width: 100%; }
+.welcome { max-width: 620px; padding-top: 8vh; }
+.welcome h1 { font: 400 44px/1.1 var(--serif); margin: 0 0 16px; }
+.welcome p { color: var(--muted); font-size: 16px; }
+.subject h1 { font: 400 clamp(34px, 5vw, 56px)/1.05 var(--serif); margin: 0; letter-spacing: -.01em; }
+.subject .anchor { color: var(--muted); font-size: 16px; margin-top: 8px; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 26px 0 24px; }
+.tabs button { border: 0; background: none; padding: 10px 14px; cursor: pointer; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 500; }
+.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); }
+.tabs .count { font-size: 12px; color: var(--muted); margin-left: 4px; }
+[hidden] { display: none !important; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Run */
+.status-line { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+.pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.running .pulse { animation: pulse 1.4s ease-in-out infinite; }
+.done .pulse { background: var(--corroborated); }
+.failed .pulse, .stopped .pulse { background: var(--conflict); }
+@keyframes pulse { 50% { opacity: .25; } }
+.status-line .txt { font-weight: 600; }
+.status-line .time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.tally { display: flex; gap: 36px; flex-wrap: wrap; margin: 0 0 22px; padding: 0; }
+.tally div { display: grid; }
+.tally dt { font-size: 13px; color: var(--muted); order: 2; }
+.tally dd { margin: 0; font: 400 30px/1.1 var(--serif); font-variant-numeric: tabular-nums; }
+.round { margin: 0 0 18px; }
+.round h3 { font: 600 14px/1.4 var(--sans); margin: 0 0 6px; }
+.topics { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.topics li { display: grid; grid-template-columns: 36px 1fr 20px; gap: 8px; font-size: 14px; align-items: baseline; }
+.topics .lbl { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12.5px; }
+.topics .st { color: var(--muted); }
+.topics li.done .st { color: var(--corroborated); }
+.log { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; font: 12.5px/1.65 var(--mono); padding: 10px 12px; height: 340px; overflow: auto; }
+.log div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log .l { color: var(--muted); display: inline-block; min-width: 44px; }
+.log .s { color: var(--accent); }
+.log .p { color: var(--corroborated); }
+.log .x { color: var(--conflict); }
+.log .w { color: var(--single); }
+.log .h { color: var(--ink); font-weight: 700; margin-top: 6px; }
+.log-head { display: flex; justify-content: space-between; align-items: center; margin: 18px 0 8px; font-size: 13px; color: var(--muted); }
+
+/* Facts */
+.toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 18px; }
+.toolbar input { flex: 1 1 220px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.chip { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 4px 12px; cursor: pointer; font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
+.chip[aria-pressed="true"] { border-color: var(--ink); }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: var(--c); }
+.s-corroborated { --c: var(--corroborated); }
+.s-single-source { --c: var(--single); }
+.s-conflict { --c: var(--conflict); }
+.s-excluded { --c: var(--excluded); }
+.fgroup { margin-bottom: 22px; }
+.fgroup h3 { font: 600 italic 18px/1.3 var(--serif); margin: 0 0 6px; text-transform: none; }
+.claim { display: grid; grid-template-columns: 1fr auto; gap: 4px 18px; padding: 9px 0; border-top: 1px solid var(--line); }
+.claim .v { font-size: 15px; }
+.claim.s-excluded .v { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--excluded) 60%, transparent); }
+.claim .note { grid-column: 1 / -1; font-size: 13px; color: var(--conflict); }
+.claim .src { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.claim .src a { color: var(--muted); }
+.claim .src a:hover { color: var(--accent); }
+.strength { display: flex; gap: 3px; align-items: center; justify-self: end; }
+.strength i { width: 7px; height: 14px; border-radius: 2px; background: var(--line); }
+.strength i.on { background: var(--c); }
+.strength span { font-size: 12px; color: var(--muted); margin-left: 6px; min-width: 76px; }
+.meta { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
+
+/* Ask */
+.askbox { display: grid; gap: 10px; margin-bottom: 26px; }
+.askbox textarea { min-height: 76px; resize: vertical; background: var(--surface); font-size: 15px; }
+.askbox .bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.askbox .bar label { font-size: 13px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+.askbox select { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.suggest { display: flex; gap: 8px; flex-wrap: wrap; }
+.suggest button { border: 1px dashed var(--line); background: none; padding: 4px 10px; border-radius: 999px; cursor: pointer; font-size: 13px; color: var(--muted); }
+.suggest button:hover { color: var(--ink); border-color: var(--muted); }
+.qa { border-top: 1px solid var(--line); padding: 18px 0; }
+.qa .q { font: 600 18px/1.35 var(--serif); margin-bottom: 10px; }
+.md { max-width: 74ch; }
+.md h1, .md h2, .md h3, .md h4 { font-family: var(--serif); font-weight: 600; margin: 18px 0 6px; line-height: 1.3; }
+.md h1 { font-size: 22px; } .md h2 { font-size: 19px; } .md h3, .md h4 { font-size: 16px; }
+.md p { margin: 0 0 10px; }
+.md ul, .md ol { margin: 0 0 10px; padding-left: 22px; }
+.md code { font: 13px var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+.md a { word-break: break-all; }
+.qa details { margin-top: 8px; font-size: 13px; color: var(--muted); }
+.qa details summary { cursor: pointer; }
+.passage { border-left: 2px solid var(--line); padding: 4px 0 4px 12px; margin: 10px 0; }
+.passage p { margin: 4px 0 0; color: var(--ink); white-space: pre-wrap; font-size: 13px; max-height: 9em; overflow: auto; }
+.thinking { color: var(--muted); font-style: italic; }
+.err { color: var(--conflict); font-size: 14px; }
+.toast { position: fixed; right: 20px; bottom: 20px; background: var(--ink); color: var(--paper); padding: 10px 14px; border-radius: 6px; font-size: 14px; max-width: 420px; }
+
+@media (max-width: 860px) {
+  .app { grid-template-columns: 1fr; }
+  .rail { border-right: 0; border-bottom: 1px solid var(--line); }
+  main { padding: 24px 18px 50px; }
+}
+@media (prefers-reduced-motion: reduce) { .running .pulse { animation: none; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="rail">
+    <div class="brand">llm-osint<small>Research a person on the open web, check each fact against its sources, then ask questions.</small></div>
+
+    <div id="problems" class="notice" hidden></div>
+
+    <form id="runForm" autocomplete="off">
+      <h2>New research</h2>
+      <div class="field">
+        <label for="f-name">Name</label>
+        <input id="f-name" name="name" required placeholder="Full name">
+      </div>
+      <div class="field">
+        <label for="f-anchor">Known facts (optional)</label>
+        <input id="f-anchor" name="anchor" placeholder="e.g. ML engineer in Austin, TX">
+      </div>
+      <div class="row2">
+        <div class="field"><label for="f-topics">Topics per round</label><input id="f-topics" name="topics" type="number" value="3"></div>
+        <div class="field"><label for="f-rounds">Rounds</label><input id="f-rounds" name="rounds" type="number" value="1"></div>
+      </div>
+      <details class="more">
+        <summary>More options</summary>
+        <div class="row2">
+          <div class="field"><label for="f-workers">Parallel agents</label><input id="f-workers" name="workers" type="number" value="5"></div>
+          <div class="field"><label for="f-iter">Tool calls per agent</label><input id="f-iter" name="max_iterations" type="number" value="30"></div>
+        </div>
+        <label class="check"><input type="checkbox" name="refresh"> Search again, even if stored facts are recent</label>
+      </details>
+      <p class="estimate" id="estimate"></p>
+      <button class="btn wide" id="startBtn" type="submit">Start research</button>
+      <p class="err" id="formErr" role="alert"></p>
+    </form>
+
+    <div>
+      <h2>Researched</h2>
+      <ul class="cases" id="cases"></ul>
+    </div>
+  </aside>
+
+  <main id="main">
+    <section class="welcome" id="welcome">
+      <h1>Who do you want to research?</h1>
+      <p>Enter a name on the left. Start small: 3 topics and 1 round take a few minutes. Add known facts, such as the job or the city, if the name is common.</p>
+      <p>Research on other persons needs a legal basis. All results stay in the local cache on this computer.</p>
+    </section>
+
+    <section id="subject" hidden>
+      <div class="subject">
+        <h1 id="s-name"></h1>
+        <div class="anchor" id="s-anchor"></div>
+      </div>
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tab-run" aria-controls="p-run" aria-selected="false">Progress</button>
+        <button role="tab" id="tab-facts" aria-controls="p-facts" aria-selected="true">Facts <span class="count" id="factCount"></span></button>
+        <button role="tab" id="tab-ask" aria-controls="p-ask" aria-selected="false">Ask</button>
+      </div>
+
+      <div role="tabpanel" id="p-run" hidden>
+        <div class="status-line" id="statusLine"><span class="pulse"></span><span class="txt" id="statusTxt"></span><span class="time" id="statusTime"></span><span style="flex:1"></span><button class="btn danger" id="stopBtn" type="button">Stop</button></div>
+        <dl class="tally">
+          <div><dt>Searches</dt><dd id="c-searches">0</dd></div>
+          <div><dt>Pages read</dt><dd id="c-pages">0</dd></div>
+          <div><dt>Facts found</dt><dd id="c-facts">0</dd></div>
+          <div><dt>Failed pages</dt><dd id="c-errors">0</dd></div>
+        </dl>
+        <div id="rounds"></div>
+        <div class="log-head"><span>Activity</span><label class="check" style="margin:0"><input type="checkbox" id="follow" checked> Follow</label></div>
+        <div class="log" id="log" aria-live="off"></div>
+      </div>
+
+      <div role="tabpanel" id="p-facts">
+        <p class="meta" id="factsMeta"></p>
+        <div class="toolbar">
+          <input id="filter" type="search" placeholder="Filter facts" aria-label="Filter facts">
+          <span id="chips"></span>
+        </div>
+        <div id="facts"></div>
+      </div>
+
+      <div role="tabpanel" id="p-ask" hidden>
+        <form class="askbox" id="askForm">
+          <label for="question" class="sr">Question</label>
+          <textarea id="question" placeholder="Ask about this person. The answer cites its sources."></textarea>
+          <div class="suggest" id="suggest"></div>
+          <div class="bar">
+            <button class="btn" id="askBtn" type="submit">Ask</button>
+            <label>Page passages <select id="nPassages"><option>0</option><option>6</option><option selected>12</option><option>24</option></select></label>
+            <span class="meta" style="margin:0">Ctrl+Enter sends</span>
+          </div>
+        </form>
+        <div id="answers"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const STATUS = [
+  ["corroborated", "Corroborated", "2 or more websites state it"],
+  ["single-source", "Single source", "1 website states it"],
+  ["conflict", "Conflict", "sources disagree"],
+  ["excluded", "Excluded", "likely another person"],
+];
+const SUGGEST = ["Summarize the career.", "Create a markdown resume.", "Which facts are uncertain, and why?", "List all known online accounts."];
+let state = null, current = null, report = null, job = null, es = null, activeStatus = new Set(["corroborated", "single-source", "conflict"]);
+
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") n.className = v; else if (k === "text") n.textContent = v; else if (v !== null && v !== undefined) n.setAttribute(k, v);
+  }
+  for (const k of kids) if (k !== null && k !== undefined) n.append(k);
+  return n;
+}
+function safeUrl(u) { try { const x = new URL(u); return (x.protocol === "https:" || x.protocol === "http:") ? x.href : null; } catch { return null; } }
+function domain(u) { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } }
+function ago(t) {
+  if (!t) return "no finished run";
+  const d = (Date.now() / 1000 - t) / 86400;
+  if (d < 1 / 24) return "less than an hour ago";
+  if (d < 1) return `${Math.round(d * 24)} h ago`;
+  return `${Math.round(d)} days ago`;
+}
+function toast(msg) { const t = el("div", { class: "toast", role: "status", text: msg }); document.body.append(t); setTimeout(() => t.remove(), 5000); }
+async function api(path, body) {
+  const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const r = await fetch(path, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
+}
+
+/* Markdown: the text is escaped first, so page content can never become HTML. */
+function esc(s) { return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function inline(s) {
+  s = esc(s);
+  s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>");
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (m, t, u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`);
+  s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+[^\s<).,;:])/g, (m, p, u) => `${p}<a href="${u}" target="_blank" rel="noopener noreferrer">${domain(u.replace(/&amp;/g, "&"))}</a>`);
+  return s;
+}
+function markdown(text) {
+  const out = []; let list = null;
+  const close = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    let m;
+    if (!line.trim()) { close(); continue; }
+    if ((m = line.match(/^(#{1,4})\s+(.*)$/))) { close(); out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); continue; }
+    if ((m = line.match(/^\s*[-*•]\s+(.*)$/)) || (m = line.match(/^\s*\d+[.)]\s+(.*)$/))) {
+      const type = /^\s*\d/.test(line) ? "ol" : "ul";
+      if (list !== type) { close(); out.push(`<${type}>`); list = type; }
+      out.push(`<li>${inline(m[1])}</li>`); continue;
+    }
+    close(); out.push(`<p>${inline(line)}</p>`);
+  }
+  close();
+  return out.join("");
+}
+
+/* Rail */
+function renderState() {
+  const p = $("problems");
+  p.hidden = !state.problems.length;
+  p.replaceChildren(...state.problems.map((t) => el("p", { text: t })), el("p", { text: "Set the keys in the terminal that starts the server, then start it again." }));
+  const list = $("cases");
+  if (!state.subjects.length) { list.replaceChildren(el("li", { class: "empty-list", text: "Nothing yet. Your research shows up here." })); }
+  else list.replaceChildren(...state.subjects.map((s) => {
+    const b = el("button", { type: "button", "aria-current": String(current === s.subject) },
+      el("span", { class: "n", text: s.name }),
+      el("span", { class: "m", text: `${s.anchor ? s.anchor + ", " : ""}${s.facts} facts, ${ago(s.last_run)}` }));
+    b.addEventListener("click", () => openSubject(s.subject, "facts"));
+    return el("li", {}, b);
+  }));
+  estimate();
+}
+function estimate() {
+  const f = $("runForm"), t = +f.topics.value || 0, r = +f.rounds.value || 0, it = +f.max_iterations.value || 0;
+  const agents = 1 + t * r;
+  $("estimate").replaceChildren("This run starts ", el("b", { text: `${agents} web agent${agents === 1 ? "" : "s"}` }),
+    ` with up to ${agents * it} tool calls. Search: ${state ? state.search : "…"}. Pages: ${state ? state.fetchers.join(", then ") : "…"}.`);
+  $("startBtn").disabled = !!(job && job.status === "running") || !!(state && state.problems.length);
+}
+
+/* Subject view */
+function selectTab(name) {
+  for (const t of ["run", "facts", "ask"]) {
+    $("tab-" + t).setAttribute("aria-selected", String(t === name));
+    $("p-" + t).hidden = t !== name;
+  }
+  if (name === "ask") $("question").focus();
+}
+async function openSubject(subject, tab) {
+  current = subject;
+  const info = state.subjects.find((s) => s.subject === subject) || (job && { name: job.name, anchor: job.anchor });
+  $("welcome").hidden = true; $("subject").hidden = false;
+  $("s-name").textContent = info ? info.name : subject;
+  $("s-anchor").textContent = info && info.anchor ? info.anchor : "";
+  $("tab-run").hidden = !(job && job.subject === subject);
+  $("answers").replaceChildren();
+  renderState();
+  selectTab(tab);
+  report = null; $("facts").replaceChildren(el("p", { class: "thinking", text: "Checking the facts against their sources…" }));
+  $("factCount").textContent = "";
+  if (state.subjects.some((s) => s.subject === subject)) {
+    try { report = await api("/api/report?subject=" + encodeURIComponent(subject)); renderFacts(); }
+    catch (e) { $("facts").replaceChildren(el("p", { class: "err", text: e.message })); }
+  } else $("facts").replaceChildren(el("p", { class: "meta", text: "Facts show up here when the run is done." }));
+}
+function renderFacts() {
+  if (!report || report.subject !== current) return;
+  const q = $("filter").value.trim().toLowerCase();
+  const counts = Object.fromEntries(STATUS.map(([k]) => [k, 0]));
+  report.claims.forEach((c) => counts[c.status]++);
+  $("factCount").textContent = report.claims.length;
+  $("factsMeta").textContent = `${report.claims.length} claims from ${new Set(report.claims.flatMap((c) => c.domains)).size} websites. ${report.passages} page passages are stored for questions.`;
+  $("chips").replaceChildren(...STATUS.map(([k, label, hint]) => {
+    const b = el("button", { type: "button", class: `chip s-${k}`, "aria-pressed": String(activeStatus.has(k)), title: hint }, el("i", { class: "dot" }), `${label} ${counts[k]}`);
+    b.addEventListener("click", () => { activeStatus.has(k) ? activeStatus.delete(k) : activeStatus.add(k); renderFacts(); });
+    return b;
+  }));
+  const groups = new Map();
+  for (const c of report.claims) {
+    if (!activeStatus.has(c.status)) continue;
+    if (q && !(c.field + " " + c.value + " " + c.domains.join(" ")).toLowerCase().includes(q)) continue;
+    if (!groups.has(c.field)) groups.set(c.field, []);
+    groups.get(c.field).push(c);
+  }
+  if (!groups.size) { $("facts").replaceChildren(el("p", { class: "meta", text: report.claims.length ? "No facts match this filter." : "This run found no facts. Try more topics or add known facts." })); return; }
+  $("facts").replaceChildren(...[...groups].map(([field, claims]) => el("section", { class: "fgroup" },
+    el("h3", { text: field[0].toUpperCase() + field.slice(1) }),
+    ...claims.map(claimRow))));
+}
+function claimRow(c) {
+  const n = c.domains.length, label = STATUS.find(([k]) => k === c.status)[1];
+  const bars = el("span", { class: "strength", title: `${label}: ${n} website${n === 1 ? "" : "s"}` },
+    ...[0, 1, 2, 3, 4].map((i) => el("i", { class: i < n ? "on" : "" })), el("span", { text: `${label}` }));
+  const src = el("div", { class: "src" }, ...c.sources.slice(0, 8).map((u) => {
+    const href = safeUrl(u);
+    return href ? el("a", { href, target: "_blank", rel: "noopener noreferrer", title: u, text: domain(u) }) : el("span", { text: u });
+  }), c.sources.length > 8 ? el("span", { text: `and ${c.sources.length - 8} more` }) : null);
+  return el("div", { class: `claim s-${c.status}` }, el("div", { class: "v", text: c.value }), bars,
+    c.note ? el("div", { class: "note", text: c.note }) : null, src);
+}
+
+/* Progress */
+const LOG_LIMIT = 1500;
+function resetRun() {
+  $("log").replaceChildren(); $("rounds").replaceChildren();
+  for (const k of ["searches", "pages", "facts", "errors"]) $("c-" + k).textContent = "0";
+}
+function logLine(cls, label, text) {
+  const log = $("log");
+  log.append(el("div", { class: cls }, el("span", { class: "l", text: label || "" }), text));
+  while (log.childElementCount > LOG_LIMIT) log.firstElementChild.remove();
+  if ($("follow").checked) log.scrollTop = log.scrollHeight;
+}
+let roundBox = null;
+function onEvent(e) {
+  switch (e.kind) {
+    case "counts":
+      $("c-searches").textContent = e.counts.searches; $("c-pages").textContent = e.counts.pages;
+      $("c-facts").textContent = e.counts.facts; $("c-errors").textContent = e.counts.page_errors; break;
+    case "step": logLine("h", "", e.text); if (/^First sweep/.test(e.text)) roundBox = addRound(e.text, [["sweep", "Broad search about the person"]]); break;
+    case "list": if (roundBox && roundBox.pending) roundBox = addRound(roundBox.pending, e.items.map((t, i) => [`${roundBox.no}.${i + 1}`, t])); break;
+    case "search": logLine("s", e.label, "⌕ " + e.query); break;
+    case "page": logLine("p", e.label, `↳ ${e.url}  (${e.facts} fact${e.facts === 1 ? "" : "s"})`); break;
+    case "page_failed": logLine("x", e.label, `✗ ${e.url}  (failed)`); break;
+    case "search_failed": logLine("w", e.label, "! " + e.text); break;
+    case "warn": case "error": logLine("w", "", e.text); break;
+    case "ok": markDone(e.label || (/^First sweep/.test(e.text) ? "sweep" : null)); break;
+    case "end": finishRun(e); break;
+  }
+  if (e.kind === "step") {
+    const m = e.text.match(/^Deep-dive round (\d+)\/\d+/);
+    if (m) roundBox = { pending: `Round ${m[1]}`, no: m[1] };
+  }
+  if (e.time !== undefined) $("statusTime").textContent = fmtTime(e.time);
+}
+function addRound(title, items) {
+  const ul = el("ul", { class: "topics" }, ...items.map(([lbl, t]) => el("li", { "data-label": lbl }, el("span", { class: "lbl", text: lbl }), el("span", { text: t }), el("span", { class: "st", text: "…" }))));
+  $("rounds").append(el("div", { class: "round" }, el("h3", { text: title }), ul));
+  return { pending: null };
+}
+function markDone(label) {
+  if (!label) return;
+  const li = $("rounds").querySelector(`li[data-label="${CSS.escape(label)}"]`);
+  if (li) { li.classList.add("done"); li.lastChild.textContent = "✓"; }
+}
+function fmtTime(s) { s = Math.round(s); return s >= 60 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s` : `${s} s`; }
+function setStatus(status, text) {
+  $("statusLine").className = "status-line " + status;
+  $("statusTxt").textContent = text;
+  $("stopBtn").hidden = status !== "running";
+}
+function follow(j) {
+  job = j; if (es) es.close();
+  resetRun(); roundBox = null;
+  setStatus("running", "Researching…");
+  es = new EventSource(`/api/jobs/${j.id}/events`);
+  es.onmessage = (m) => onEvent(JSON.parse(m.data));
+  es.onerror = () => { if (job && job.status !== "running") es.close(); };
+  estimate();
+}
+async function finishRun(e) {
+  es.close(); job.status = e.status;
+  const text = { done: "Research done", stopped: "Stopped", failed: "The run failed" }[e.status];
+  setStatus(e.status, e.text ? `${text}. ${e.text}` : text);
+  state = await api("/api/state");
+  renderState();
+  if (e.status === "done" && current === job.subject) { await openSubject(job.subject, "run"); toast("Research done. The facts are ready."); }
+}
+
+/* Events */
+$("runForm").addEventListener("input", estimate);
+$("runForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = ev.target; $("formErr").textContent = "";
+  const body = { name: f.name.value, anchor: f.anchor.value, topics: +f.topics.value, rounds: +f.rounds.value, workers: +f.workers.value, max_iterations: +f.max_iterations.value, refresh: f.refresh.checked };
+  $("startBtn").disabled = true;
+  try {
+    const j = await api("/api/jobs", body);
+    state.subjects = state.subjects.filter((s) => s.subject !== j.subject);
+    follow(j);
+    await openSubject(j.subject, "run");
+  } catch (e) { $("formErr").textContent = e.message; estimate(); }
+});
+$("stopBtn").addEventListener("click", async () => {
+  $("stopBtn").disabled = true;
+  try { await api(`/api/jobs/${job.id}/stop`, {}); setStatus("running", "Stopping after the current tool calls…"); }
+  catch (e) { toast(e.message); } finally { $("stopBtn").disabled = false; }
+});
+for (const t of ["run", "facts", "ask"]) $("tab-" + t).addEventListener("click", () => selectTab(t));
+$("filter").addEventListener("input", renderFacts);
+$("suggest").replaceChildren(...SUGGEST.map((q) => { const b = el("button", { type: "button", text: q }); b.addEventListener("click", () => { $("question").value = q; $("question").focus(); }); return b; }));
+$("question").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("askForm").requestSubmit(); });
+$("askForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const question = $("question").value.trim();
+  if (!question || !current) return;
+  const body = el("div", { class: "thinking", text: "Reading the facts and the closest page passages…" });
+  const item = el("article", { class: "qa" }, el("div", { class: "q", text: question }), body);
+  $("answers").prepend(item);
+  $("askBtn").disabled = true;
+  try {
+    const r = await api("/api/ask", { subject: current, question, passages: +$("nPassages").value });
+    const md = el("div", { class: "md" }); md.innerHTML = markdown(r.answer);
+    body.replaceWith(md);
+    if (r.passages.length) item.append(el("details", {}, el("summary", { text: `${r.passages.length} page passages used` }),
+      ...r.passages.map((p) => { const href = safeUrl(p.url); return el("div", { class: "passage" }, href ? el("a", { href, target: "_blank", rel: "noopener noreferrer", text: p.url }) : el("span", { text: p.url }), el("p", { text: p.text })); })));
+    $("question").value = "";
+  } catch (e) { body.replaceWith(el("p", { class: "err", text: e.message })); }
+  finally { $("askBtn").disabled = false; }
+});
+
+(async function init() {
+  try { state = await api("/api/state"); } catch (e) { $("welcome").append(el("p", { class: "err", text: "The server does not answer. Start it with llm-osint-web." })); return; }
+  renderState();
+  if (state.job) {
+    job = state.job;
+    if (job.status === "running") { follow(job); await openSubject(job.subject, "run"); }
+  }
+})();
+</script>
+</body>
+</html>
