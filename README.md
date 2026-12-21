@@ -20,6 +20,8 @@ The most obvious use for something like this is to have it "google" someone and 
 
 `$ python examples\person_lookup.py "Shrivu Shankar" --ask $QUESTION`
 
+Search depth options (defaults in brackets): `--topics` deep-dive agents per round [15], `--rounds` deep-dive rounds [3], `--workers` agents that run at the same time [5], `--max-iterations` tool calls per agent [30]. The defaults start 1 + 15 × 3 = 46 web agents. Lower them to reduce API cost.
+
 <details>
 <summary>Write their top 3 most likely myers-briggs types with levels of confidence.</summary>
 

@@ -2,6 +2,7 @@ from typing import Callable
 import functools
 import hashlib
 import pickle
+import tempfile
 import os
 
 cache_options = dict(cache=True, cache_dir="cache")
@@ -30,8 +31,10 @@ def cache_func(func: Callable) -> Callable:
             with open(cache_fn, "rb") as f:
                 return pickle.load(f)
         result = func(*args, **kwargs)
-        with open(cache_fn, "wb") as f:
+        # Write to a temp file, then rename, so parallel agents never read a partial file.
+        with tempfile.NamedTemporaryFile("wb", dir=cache_options["cache_dir"], delete=False) as f:
             pickle.dump(result, f)
+        os.replace(f.name, cache_fn)
         return result
 
     return wrap

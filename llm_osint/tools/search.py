@@ -69,6 +69,8 @@ class GoogleSerperSearchWrapper(GoogleSerperAPIWrapper):
         return "\n\n".join(snippets)
 
 
+DEFAULT_K = 20
+
 KEENABLE_SEARCH_URL = "https://api.keenable.ai/v1/search"
 
 
@@ -124,6 +126,7 @@ def get_search_tool(provider: str = None, **kwargs) -> Tool:
     from the LLM_OSINT_SEARCH_PROVIDER env var, falling back to "serper".
     """
     provider = (provider or os.environ.get("LLM_OSINT_SEARCH_PROVIDER") or "serper").lower()
+    kwargs.setdefault("k", DEFAULT_K)
     if provider == "keenable":
         search = KeenableSearchWrapper(**kwargs)
     elif provider == "serper":

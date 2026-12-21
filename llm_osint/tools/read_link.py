@@ -37,7 +37,7 @@ For example
 PARSE_REDUCE_PROMPT = """
 Given these chunks of details from {link} about {name}. Merge and duduplicate these into a single list.
 
-If some details disagree, pick the most common one. For links, include at most 10 of the most related links.
+If some details disagree, pick the most common one. For links, include at most 20 of the most related links.
 
 {{texts}}
 """

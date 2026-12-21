@@ -7,6 +7,8 @@ from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
 from llm_osint import llm
 
+DEFAULT_MAX_ITERATIONS = 30
+
 SYSTEM_PROMPT = """You are an automated OSINT agent who can expertly find information on persons, companies, places, and things using the provided tools.
 
 You operate autonomously with no human to talk to. NEVER ask the user for clarification, more details, or permission, and never say what you "can" or "could" do -- the request already contains everything you need, so act on it immediately by calling the tools. Your very first step must be a tool call (start with a `search_term`), not a message.
@@ -43,7 +45,7 @@ def build_web_agent(
         memory=memory,
         verbose=True,
         handle_parsing_errors=True,
-        max_iterations=15,
+        max_iterations=DEFAULT_MAX_ITERATIONS,
     )
     executor_kwargs.update(custom_agent_kwargs)
     return AgentExecutor(**executor_kwargs)
