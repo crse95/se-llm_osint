@@ -1,47 +1,122 @@
 # llm_osint
 
-> LLM OSINT is a proof-of-concept method of using LLMs to gather information from the internet and then perform a task with this information.
+> llm_osint is a proof of concept. It uses large language models (LLMs) to collect information from the internet. Then it does a task with this information.
 
 _As seen on [The Wall Street Journal](https://archive.ph/p8XyR) "Generative AI Could Revolutionize Email—for Hackers"_.
 
-<img width="990" alt="ApplicationFrameHost_UWJhAyEJDw" src="https://user-images.githubusercontent.com/6625384/232262373-bbf80996-e38a-4d4e-8be9-3e05277417f0.png">
+[Deutsche Fassung](README.de.md)
+
+<img width="990" alt="Terminal output of a person lookup run" src="https://user-images.githubusercontent.com/6625384/232262373-bbf80996-e38a-4d4e-8be9-3e05277417f0.png">
+
+## Overview
+
+llm_osint does open-source intelligence (OSINT) research with LLM agents. The agents search the web, read pages and record each fact with its source. Then llm_osint verifies the facts and answers your question from the verified facts.
+
+This document is for developers who run or change llm_osint. You must know Python and the command line.
+
+| Item | Value |
+| --- | --- |
+| Package version | 0.0.1 |
+| Tested with | Python 3.13 |
+| Main dependencies | langchain 0.3 (below 1.0), langchain-openai, langchain-community, requests, beautifulsoup4 |
+| Paid services | OpenAI, Serper or Keenable, ScrapingBee |
+
+## Privacy and data protection
+
+> **NOTICE**
+> **Legal risk from research on other persons**
+> llm_osint finds much personal information in public sources. Research on other persons without a legal basis can break privacy law.
+> - Do research on other persons only if you have a legal basis.
+> - Do not use the results to harm, deceive or track a person.
+
+> **NOTICE**
+> **Personal data stays on your disk**
+> llm_osint keeps all collected facts in the cache database. The facts have no expiry date. The command `clear` does not delete them. All persons with access to the disk can read the facts. This access can cause a breach of privacy law.
+> - To delete all stored facts, delete the file `cache.sqlite3` in the cache folder.
+
+> **NOTICE**
+> **High API cost**
+> One run with the default options starts 46 web agents. Each web agent makes up to 30 tool calls. This number of calls can cause high fees at OpenAI, Serper and ScrapingBee.
+> - For a first test, use `--topics 3 --rounds 1`.
+
+## Install llm_osint
+
+Prerequisites:
+
+- Python 3 and `pip`.
+- An API key for OpenAI, Serper and ScrapingBee. Serper and ScrapingBee have free trial plans.
+
+Procedure:
+
+1. Install the package:
+
+   ```bash
+   pip install git+https://github.com/crse95/se-llm_osint
+   ```
+
+2. Set the API keys as environment variables:
+
+   ```
+   OPENAI_API_KEY=
+   SERPER_API_KEY=
+   SCRAPINGBEE_API_KEY=
+   ```
+
+3. Optional: To search with [Keenable](https://docs.keenable.ai) and not with Serper, set `LLM_OSINT_SEARCH_PROVIDER=keenable` and `KEENABLE_API_KEY=`.
+4. Optional: To keep the cache in a different folder, set `LLM_OSINT_CACHE_DIR=`.
+
+Result: `python examples/person_lookup.py --help` shows the options.
+
+The package needs langchain below version 1.0. The file `requirements.txt` sets this limit.
+
+## Run a person lookup
+
+The script `examples/person_lookup.py` collects information about one person. It can also answer a question about this person. The full code is in [/examples](examples).
+
+Procedure:
+
+1. Run the script with the name of the person:
+
+   ```bash
+   python examples/person_lookup.py "Shrivu Shankar" --ask "Create a markdown resume."
+   ```
+
+2. If the name is common, add known facts with `--anchor`:
+
+   ```bash
+   python examples/person_lookup.py "John Smith" --anchor "ML engineer in Austin, TX"
+   ```
+
+Result: The script writes these files to the working directory:
+
+- `<name>.facts.md`: the verified facts with their sources. See [Fact verification](#fact-verification).
+- `<name>.txt`: the raw notes of the web agents.
+
+With `--ask`, the script also shows the answer. The answer cites the source URLs.
+
+### Options
+
+| Option | Default | Function |
+| --- | --- | --- |
+| `--ask QUESTION` | none | Answer a question from the verified facts. |
+| `--anchor TEXT` | none | Known facts that identify the person. The web agents and the verification use them to reject pages about other persons with the same name. |
+| `--topics N` | 15 | Number of deep-dive web agents in each round. |
+| `--rounds N` | 3 | Number of deep-dive rounds. The defaults start 1 + 15 × 3 = 46 web agents. |
+| `--workers N` | 5 | Number of web agents that run at the same time. |
+| `--max-iterations N` | 30 | Maximum number of tool calls for each web agent. |
+| `--max-age DAYS` | 30 | Use the stored facts if the last run is newer than this number of days. |
+| `--refresh` | off | Search again, and add the new facts to the stored facts. |
+| `--no-cache` | off | Do not read or write the API cache in this run. |
+
+To decrease the API cost, decrease `--topics`, `--rounds` and `--max-iterations`.
 
 ## Examples
 
-See the full code in [/examples](examples).
-
-### Privacy
-
-This tool is spooky good at gathering information from publicly available sources. However, it is crucial to recognize the responsibility that comes with using such a powerful tool. When utilizing it to research individuals other than yourself, always be cognizant of each person's right to privacy. Remember that personal information uncovered through open-source intelligence remains personal and should be treated with respect and protection. Use this tool ethically and responsibly, ensuring that you do not infringe upon anyone's privacy or engage in malicious activities.
-
-### Person Lookup
-
-The most obvious use for something like this is to have it "google" someone and then perform an action with this information. In these examples, I used it to research myself and took the first result. **No other additional information was given to the script beyond the command below**.
+The original author used the command below to research their own name. The script got no other information.
 
 `$ python examples\person_lookup.py "Shrivu Shankar" --ask $QUESTION`
 
-For common names, give known facts with `--anchor`, for example `--anchor "ML engineer in Austin, TX"`. The search agents and the verification step use them to reject pages about other people with the same name.
-
-| Option | Default | Effect |
-| --- | --- | --- |
-| `--ask QUESTION` | none | Answer a question from the verified facts. The answer cites source URLs. |
-| `--anchor TEXT` | none | Known facts that identify the person. |
-| `--topics N` | 15 | Deep-dive web agents for each round. |
-| `--rounds N` | 3 | Deep-dive rounds. The defaults start 1 + 15 × 3 = 46 web agents. |
-| `--workers N` | 5 | Web agents that run at the same time. |
-| `--max-iterations N` | 30 | Tool calls for each web agent. |
-| `--max-age DAYS` | 30 | Reuse the stored facts if the last run is newer than this. |
-| `--refresh` | off | Always search again, and add the new facts to the stored facts. |
-| `--no-cache` | off | Do not read or write the API cache for this run. |
-
-Output files, in the working directory:
-
-- `<name>.facts.md`: the verified facts with their sources (see [Fact verification](#fact-verification)).
-- `<name>.txt`: the raw notes of the web agents.
-
-Lower `--topics`, `--rounds` and `--max-iterations` to reduce API cost.
-
-The examples below were made with the original GPT-4 version of this project, before fact verification was added.
+The original GPT-4 version of llm_osint made these outputs. That version did not verify facts. The outputs are not changed.
 
 <details>
 <summary>Write their top 3 most likely myers-briggs types with levels of confidence.</summary>
@@ -277,151 +352,170 @@ Happy coding (and chewing)! 😃
 
 </details>
 
-## Prompt Architecture
+## How llm_osint works
 
 ### Design
 
-I initally tried to do this completely end-to-end as the default langchain zero shot agent. Essentially I asked GPT "Given these tools, find information about XYZ then answer these questions". However, in practice this agent ran very "greedy" in that it would webscrape the bare minimum amount of information and return early with an answser. No amount of prompt tweaking seems to fix this so I decided to split the OSINT task into small "web agents" for specific information gathering orchestrated by a "knowledge agent".
+The first version used one LangChain agent for the full task. The prompt was "Given these tools, find information about XYZ, then answer these questions". This agent read too few pages and stopped too early. Prompt changes did not fix this.
 
-The knowledge agent is given a "gather" prompt which guides it to simply accumulate as much information as possible. It first spawns an initial web agent which does a general search for the obvious information (e.g. googling a name) and reading first-degree webpages. The results of the initial web agent are then run through a prompt to find "deep dive" areas that it should look more into. For each of these deep dive areas, a new web agent is spawned to gather information. The web agents of a round run in parallel (`--workers`). Their results are concatenated and the process repeats for N deep dive rounds.
+Thus llm_osint divides the task between two types of agents:
 
-Each web agent is a tool-calling agent. While the agents read pages, every fact that they find is recorded with its source URL. After the last round, these facts are verified. The final question is answered only from the verified facts, not from the raw agent notes.
+- A **knowledge agent** controls the research. It does not use tools.
+- **Web agents** collect information. Each web agent has the tools `search_term` and `read_link`.
 
-<img width="375" alt="chrome_40m5u5PTZY" src="https://user-images.githubusercontent.com/6625384/232329909-0af89f65-dea1-4391-aea3-2023e63b7fa4.png">
+The knowledge agent gets a "gather" prompt. This prompt tells it to collect as much information as possible. The research has these steps:
 
-#### Flow Example
+1. An initial web agent does a general search, for example for the name. It reads the pages that the search finds.
+2. The knowledge agent reads the results. It makes a list of deep-dive topics.
+3. One web agent researches each topic. The web agents of a round run in parallel (`--workers`).
+4. Steps 2 and 3 repeat for each round (`--rounds`).
+5. The verification groups the recorded facts. It finds conflicts and facts about other persons. It counts the independent sources of each fact.
+6. The main model answers the question from the verified facts only. It cites the sources.
 
-- Gather prompt = "Learn as much as you can about person"
-- Question = "Write a summary about this person"
+While the web agents read pages, llm_osint records each fact with its source URL.
 
-1. Initial web agent: "Learn as much as you can about person given these tools"
-2. Knowledge agent: "Given what you have learned, list more areas to deep dive into"
-3. Deep dive web agents A, B and C, in parallel: "Learn as much as you can about person, specifically deep dive in to topic A (B, C) given these tools"
-4. Steps 2 and 3 repeat for each round.
-5. Verification: group the recorded facts, find conflicts and facts about other people, and count the independent sources of each fact.
-6. Answer: "Given these verified facts with sources, write a summary about this person. Cite the sources."
+<img width="375" alt="Diagram: knowledge agent with initial and deep-dive web agents" src="https://user-images.githubusercontent.com/6625384/232329909-0af89f65-dea1-4391-aea3-2023e63b7fa4.png">
 
 ### Tools
 
-Note: Tools are only provided to the web agent.
+Only the web agents have tools.
 
-#### Search
+#### search_term
 
-The web agent is given a `search_term` tool to gather information about a specific term. By default this uses the serper API (i.e. google search API). It returns 20 results for each query, with their links. A failed search returns an error message to the agent, so the agent can try a different query.
+The tool `search_term` searches the web for a term. By default, it uses the Serper API, a Google search API. It returns 20 results for each query, with their links. If a search fails, the tool returns an error message to the web agent. The web agent can then try a different query.
 
-#### Read Link
+#### read_link
 
-Rather than having a "linkedin tool", a "twitter tool", etc. I want the web agent to be able to easily scrape pages in a generic way. To achieve this I created a tool `read_link` that allows the agent to read an arbitrary link.
+The tool `read_link` reads any link. Thus llm_osint needs no special tool for each website.
 
-The MVP of this was to run a `requests.get()` and just dump the raw html back to the agent. This broke because:
+The first version sent a request with `requests.get()` and gave the raw HTML to the web agent. This had two problems:
 
-1. Pages like linkedin often block bot requests or require JS render. To resolve this, I switched to "scrapingbee" as pay-to-scrape service which can reliably bypass nearly any bot detection and perform JS rendering.
-2. The HTML is just too much for the web agent too work with and eats away token costs. To resolve this I switched to the chunk + extract method below.
+1. Some websites, for example LinkedIn, block bots or need JavaScript. Thus `read_link` uses ScrapingBee, a paid scraping service. ScrapingBee gets past most bot detection and runs JavaScript.
+2. The raw HTML is too long for the web agent and costs too many tokens. Thus `read_link` divides the page into chunks and extracts facts.
 
-##### Chunk + Extract
+#### Chunk and extract
 
-The HTML is split into chunks of at most 4,000 characters, by a recursive split of the DOM tree. If an element is too large, it is split into its children, text nodes included. Text that has no child elements is split at word boundaries, so no page text is lost.
+`read_link` divides the HTML into chunks of a maximum of 4,000 characters. It divides the document object model (DOM) tree recursively. If an element is too large, `read_link` divides it into its child elements and text nodes. If a text has no child elements, `read_link` divides it between words. Thus `read_link` keeps all page text.
 
-The fast model reads each chunk in parallel and returns facts as JSON: field, value, and an exact quote from the text. The code then:
+The fast model reads the chunks in parallel. For each chunk, it returns facts in JSON format. Each fact has a field, a value and an exact quote from the text. Then `read_link` does these steps:
 
-1. Drops each fact whose quote is not in the chunk text. This removes values that the model made up.
-2. Makes relative links absolute.
-3. Removes duplicate facts.
+1. It deletes each fact whose quote is not in the chunk text. This removes values that the model invented.
+2. It changes relative links to absolute links.
+3. It deletes duplicate facts.
 
-The web agent gets the facts and links as a short list. All facts also go into a shared fact store, with the source URL.
+The web agent gets the facts and links as a short list. `read_link` also puts all facts into a shared fact store, with the source URL.
 
-### Fact Verification
+<img width="231" alt="Diagram: chunks of a page go through the extraction model" src="https://user-images.githubusercontent.com/6625384/232262181-2d904205-c9cd-44e7-b70a-f10e2c988bb7.png">
 
-After the search, the facts are grouped by field. For each field, the main model:
+### Fact verification
 
-- groups values that mean the same thing ("Austin, TX" and "Austin, Texas");
-- marks values that contradict each other (for example two different employers);
-- marks values that are likely about a different person with the same name. `--anchor` helps here.
+After the research, the verification groups the facts by field. For each field, the main model does these tasks:
 
-The code then counts the independent websites for each value. Subdomains count as one website (`uk.linkedin.com` = `linkedin.com`). The report `<name>.facts.md` has four sections:
+- It groups values with the same meaning, for example "Austin, TX" and "Austin, Texas".
+- It marks values that contradict each other, for example two different employers.
+- It marks values that are probably about a different person with the same name. `--anchor` makes this check more accurate.
+
+Then llm_osint counts the independent websites for each value. All subdomains of a website count as one website, for example `uk.linkedin.com` and `linkedin.com`. The report `<name>.facts.md` has four sections:
 
 | Section | Meaning |
 | --- | --- |
-| Corroborated | 2 or more independent websites state the fact. |
-| Single source | Only 1 website states the fact. It is less certain. |
-| Conflicts | Sources disagree. The report gives all values with their sources. |
-| Excluded | The fact is likely about a different person. `--ask` does not use it. |
+| Corroborated | Two or more independent websites state the fact. |
+| Single source | One website states the fact. This fact is less certain. |
+| Conflicts | The sources do not agree. The report shows all values with their sources. |
+| Excluded | The fact is probably about a different person. `--ask` does not use it. |
 
-If the model leaves out a value or returns invalid JSON, the value stays in the report without the identity and conflict checks. Its section then depends only on its number of sources. No fact is lost.
+If the model does not return a value, or if its JSON is not valid, the value stays in the report. In this case, the value gets no identity check and no conflict check. Its section depends only on its number of sources. Thus llm_osint keeps all facts.
 
 Limits:
 
-- Facts that the agents saw only in search result snippets are not verified, and `--ask` does not use them. They are in `<name>.txt`.
-- Two websites that copy the same text count as 2 sources.
-- Conflicts are found only between values of the same field name.
+- llm_osint does not verify facts that the web agents saw only in search results. `--ask` does not use these facts. They are in `<name>.txt`.
+- If two websites copy the same text, they count as two sources.
+- The verification finds conflicts only between values with the same field name.
 
-### Caching
+### Cache
 
-All API results go into one SQLite database: `~/.cache/llm_osint/cache.sqlite3`, or `$LLM_OSINT_CACHE_DIR/cache.sqlite3`. All runs share it, whatever the working directory is. Values are stored as JSON. Errors are never cached.
+llm_osint keeps all API results in one SQLite database. The database file is `cache.sqlite3` in the cache folder:
 
-| Data | Kept for |
+- If `LLM_OSINT_CACHE_DIR` is set: in this folder.
+- If not: in `~/.cache/llm_osint`.
+
+All runs use the same cache. The working directory has no effect. The values are in JSON format. Errors are not stored.
+
+| Data | Storage time |
 | --- | --- |
 | Search results (Serper, Keenable) | 7 days |
-| Scraped pages (ScrapingBee) | 30 days |
-| LLM replies (extraction, verification, `--ask`) | No limit. The key holds the prompt, the model name and its settings, so a reply from one model is never used for another. |
+| Pages from ScrapingBee | 30 days |
+| LLM replies (extraction, verification, `--ask`) | No limit. The key contains the prompt, the model name and the model settings. A reply from one model is never used for a different model. |
 
-The facts of each subject (name + `--anchor`) are also stored, in the same database:
+llm_osint also keeps the facts of each subject in the database. The subject is the name and the `--anchor` text.
 
-- If the last run is newer than `--max-age` days, the script reuses the stored facts and starts no web agents.
-- With `--refresh`, the web agents get the known facts, so they look for new information. The new facts are added to the stored ones.
-- Verification is cached for each field. Only fields with new values or new sources cause new LLM calls.
+- If the last run is newer than `--max-age` days, the script uses the stored facts. It starts no web agents.
+- With `--refresh`, the web agents get the known facts and look for new information. The script adds the new facts to the stored facts.
+- The cache keeps the verification result of each field. Only fields with new values or new sources cause new LLM calls.
 
-The tool-calling steps of the web agents are not cached, because they are not deterministic.
+The cache does not keep the tool-calling steps of the web agents, because these steps are not deterministic.
 
-Cache maintenance:
+## Manage the cache
+
+Use these commands to show, clean or delete the cache:
 
 ```bash
-python -m llm_osint.cache_utils stats            # entries and size by namespace
+python -m llm_osint.cache_utils stats            # show entries and size by namespace
 python -m llm_osint.cache_utils prune            # delete expired entries
-python -m llm_osint.cache_utils clear [NAME]     # delete API cache entries (stored facts are kept)
+python -m llm_osint.cache_utils clear [NAME]     # delete API cache entries; stored facts stay
 ```
 
-### Costs
+To delete the stored facts too, delete the file `cache.sqlite3`.
 
-The costs vary based on the amount of googlable information, the size of webpages, and the general curiosity of the LLM on certain topic.
+## Error messages
 
-In the original version, with GPT-4 for the agents and GPT-3.5 for the scraping tool, one web agent task cost about $1. The current defaults use more: 46 web agents instead of 21, 30 tool calls for each agent instead of 15, and high reasoning effort for the main model. Costs for the current models were not measured. Use the options above to limit them.
+| Message | Cause | Solution |
+| --- | --- | --- |
+| `Did not find serper_api_key, please add an environment variable SERPER_API_KEY` | `SERPER_API_KEY` is not set. | Set `SERPER_API_KEY`. |
+| `Missing credentials. Please pass an api_key ... or set the OPENAI_API_KEY ... environment variable.` | `OPENAI_API_KEY` is not set. | Set `OPENAI_API_KEY`. |
+| `KEENABLE_API_KEY is not set` | The search provider is Keenable, but `KEENABLE_API_KEY` is not set. | Set `KEENABLE_API_KEY`, or remove `LLM_OSINT_SEARCH_PROVIDER`. |
+| `Unknown search provider '...'; use 'serper' or 'keenable'` | `LLM_OSINT_SEARCH_PROVIDER` has a wrong value. | Set it to `serper` or `keenable`. |
+| `No module named 'langchain.utilities'` | langchain 1.0 or newer is installed. | Run `pip install -r requirements.txt`. |
+| `Could not read '<URL>': ...` | ScrapingBee could not get the page, or `SCRAPINGBEE_API_KEY` is not set. The web agent tries a different link. | If all pages fail, set `SCRAPINGBEE_API_KEY`. |
+| `Failed to parse topics` | The model returned no topic list. The script stops the deep-dive rounds. | Run the script again with `--refresh`. |
 
-The cache makes repeated work cheaper. A second run for the same subject within `--max-age` days only verifies and answers, and those calls are cached too. So new questions about a known subject cost one LLM call each.
+## Costs
 
-## Install
+The costs depend on three items: the available information, the size of the pages and the selected topics.
 
-1. `pip install git+https://github.com/crse95/se-llm_osint`
-2. Environment Setup
+The original version used GPT-4 for the agents and GPT-3.5 for `read_link`. One web agent task cost approximately 1 US dollar. The current default options use more:
 
-```
-OPENAI_API_KEY=
-SERPER_API_KEY=
-SCRAPINGBEE_API_KEY=
-```
+- 46 web agents and not 21.
+- 30 tool calls for each web agent and not 15.
+- High reasoning effort for the main model.
 
-Note: Both serper and scraping bee provide free trial usage of the APIs that should be good enough to run this a few times.
+Nobody measured the costs of the current models. Use the options to limit the costs.
 
-Optional: to search with [Keenable](https://docs.keenable.ai) instead of serper, set `LLM_OSINT_SEARCH_PROVIDER=keenable` and `KEENABLE_API_KEY=` (or call `get_search_tool(provider="keenable")`). Serper stays the default.
+The cache decreases the cost of repeated work. A second run for the same subject within `--max-age` days only verifies and answers. The cache also keeps these calls. Thus each new question about a known subject costs one LLM call.
 
-Optional: set `LLM_OSINT_CACHE_DIR=` to keep the cache in a different folder.
+## Models
 
-The code needs langchain below 1.0. `requirements.txt` pins this.
-
-### Models
-
-| Use | Model | Settings |
+| Use | Model | Model parameters |
 | --- | --- | --- |
 | Web agents, verification, `--ask` | `gpt-5.5` | `reasoning_effort="high"` |
-| Page extraction | `gpt-5.4-mini` | default |
+| Extraction in `read_link` | `gpt-5.4-mini` | default |
 
-Change them in `llm_osint/llm.py`.
+To change the models, edit `llm_osint/llm.py`.
 
-## Development
+## Run the tests
 
-Run the tests. They make no network calls.
+The tests make no network calls.
 
-```bash
-pip install -r requirements.txt pytest
-python -m pytest
-```
+1. Install the dependencies:
+
+   ```bash
+   pip install -r requirements.txt pytest
+   ```
+
+2. Run the tests:
+
+   ```bash
+   python -m pytest
+   ```
+
+Result: pytest shows that all tests passed.
