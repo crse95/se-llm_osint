@@ -51,3 +51,13 @@ def test_map_flattens_list_content():
 def test_reduce_flattens_list_content():
     model = _Model([{"type": "text", "text": "reduced"}])
     assert llm_map_reduce.reduce("join {texts}", ["a", "b"], model) == "reduced"
+
+
+def test_invoke_cached_flattens_list_content():
+    model = _Model(
+        [
+            {"type": "thinking", "thinking": "verifying"},
+            {"type": "text", "text": "flat answer"},
+        ]
+    )
+    assert llm.invoke_cached("verify this", model) == "flat answer"

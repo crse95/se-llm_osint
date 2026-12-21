@@ -121,4 +121,4 @@ def get_default_llm() -> LLMModel:
 @cache_utils.cache_func
 def invoke_cached(prompt: str, model: LLMModel) -> str:
     """One LLM call, cached by prompt and model settings with no expiry."""
-    return model.invoke(prompt).content
+    return content_to_text(model.invoke(prompt).content)
