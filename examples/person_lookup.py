@@ -6,7 +6,7 @@ import re
 import time
 from llm_osint.tools.search import get_search_tool
 from llm_osint.tools.read_link import get_read_link_tool
-from llm_osint import knowledge_agent, web_agent, cache_utils, facts, llm
+from llm_osint import knowledge_agent, web_agent, cache_utils, facts, llm, passages
 
 SCRAPING_INSTRUCTIONS = """
 - name:
@@ -46,9 +46,15 @@ Below are facts about {name} that were found on the internet and checked against
 {facts_report}
 ---
 
+Below are passages from the web pages that were read. They were selected because they are similar to the question. Use them for details that the facts do not have. A passage can be about a different person with the same name: use it only if it fits the facts above.
+
+---
+{passages}
+---
+
 {question}
 
-Base your answer only on these facts. Cite the source URL for each fact that you use. Say when a fact is single-source or in conflict.
+Base your answer only on these facts and passages. Cite the source URL for each fact or passage that you use, for example "(source: https://...)". Say when a fact is single-source or in conflict.
 """
 
 
@@ -56,10 +62,12 @@ def subject_name(name, anchor=""):
     return f"{name} ({anchor})" if anchor else name
 
 
-def build_web_agent(name, fact_store, max_iterations=web_agent.DEFAULT_MAX_ITERATIONS):
+def build_web_agent(name, fact_store, passage_store=None, max_iterations=web_agent.DEFAULT_MAX_ITERATIONS):
     tools = [
         get_search_tool(),
-        get_read_link_tool(name=name, example_instructions=SCRAPING_INSTRUCTIONS, fact_store=fact_store),
+        get_read_link_tool(
+            name=name, example_instructions=SCRAPING_INSTRUCTIONS, fact_store=fact_store, passage_store=passage_store
+        ),
     ]
     return web_agent.build_web_agent(tools, max_iterations=max_iterations)
 
@@ -73,22 +81,23 @@ def gather_facts(
     max_iterations=web_agent.DEFAULT_MAX_ITERATIONS,
     known_facts=(),
 ):
-    """Run the web agents. Returns (agent notes, list of Fact)."""
+    """Run the web agents. Returns (agent notes, list of Fact, list of Passage)."""
     subject = subject_name(name, anchor)
     fact_store = facts.FactStore()
+    passage_store = passages.PassageStore()
     gather_prompt = GATHER_PROMPT.format(name=subject)
     known = [f"- {f.field}: {f.value}" for f in known_facts if f.field != facts.LINK_FIELD][:MAX_KNOWN_FACTS]
     if known:
         gather_prompt += KNOWN_FACTS_PROMPT.format(known="\n".join(known))
     knowlege_chunks = knowledge_agent.run_knowledge_agent(
         gather_prompt,
-        build_web_agent_func=lambda: build_web_agent(subject, fact_store, max_iterations),
+        build_web_agent_func=lambda: build_web_agent(subject, fact_store, passage_store, max_iterations),
         deep_dive_topics=topics,
         deep_dive_rounds=rounds,
         max_workers=workers,
         name=subject,
     )
-    return "\n\n".join(knowlege_chunks), fact_store.all()
+    return "\n\n".join(knowlege_chunks), fact_store.all(), passage_store.all()
 
 
 if __name__ == "__main__":
@@ -110,6 +119,9 @@ if __name__ == "__main__":
         "--max-age", type=float, default=30, help="reuse stored facts if the last run is newer than this (days)"
     )
     parser.add_argument("--refresh", action="store_true", help="always search again and add to the stored facts")
+    parser.add_argument(
+        "--passages", type=int, default=12, help="page passages that --ask retrieves for the question (0: facts only)"
+    )
     parser.add_argument("--no-cache", action="store_true", help="do not read or write the API cache")
     args = parser.parse_args()
     if args.no_cache:
@@ -122,7 +134,7 @@ if __name__ == "__main__":
     last = facts.last_run(subject)
     age_days = (time.time() - last["finished"]) / cache_utils.DAY if last else None
     if args.refresh or last is None or age_days > args.max_age:
-        notes, new_facts = gather_facts(
+        notes, new_facts, new_passages = gather_facts(
             args.name,
             anchor=args.anchor,
             topics=args.topics,
@@ -132,7 +144,8 @@ if __name__ == "__main__":
             known_facts=stored,
         )
         added = facts.save_run(subject, notes, new_facts)
-        print(f"Run found {len(new_facts)} facts, {added} of them new.")
+        added_passages = passages.save_passages(subject, new_passages)
+        print(f"Run found {len(new_facts)} facts, {added} of them new, and {added_passages} new page passages.")
     else:
         notes = last["notes"]
         print(f"Reusing {len(stored)} stored facts from a run {age_days:.1f} days ago. Use --refresh to search again.")
@@ -148,6 +161,13 @@ if __name__ == "__main__":
     print(f"{len(fact_list)} facts, {len(claims)} claims. Report: {base_fn}.facts.md")
 
     if args.ask:
-        print(llm.invoke_cached(ASK_PROMPT.format(name=subject, facts_report=report, question=args.ask), model))
+        found = []
+        if args.passages > 0 and passages.count(subject):
+            found = passages.search(subject, args.ask, llm.get_default_embeddings(), k=args.passages)
+            print(f"Retrieved {len(found)} of {passages.count(subject)} stored passages for the question.")
+        prompt = ASK_PROMPT.format(
+            name=subject, facts_report=report, passages=passages.format_passages(found), question=args.ask
+        )
+        print(llm.invoke_cached(prompt, model))
 
     print("Cache use this run:\n" + cache_utils.format_stats())

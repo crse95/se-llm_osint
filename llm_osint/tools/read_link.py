@@ -3,8 +3,7 @@ from typing import List, Optional
 
 from langchain.agents import Tool
 
-from llm_osint.link_scraping import scrape_text, chunk_and_strip_html
-from llm_osint import facts, llm, llm_map_reduce
+from llm_osint import facts, link_scraping, llm, llm_map_reduce, passages
 
 CHUNK_SIZE = 4000
 MAX_LINKS = 20
@@ -53,12 +52,14 @@ class ReadLinkWrapper:
         example_instructions: Optional[str] = PARSE_EXAMPLE_EXTRACTION,
         model: Optional[llm.LLMModel] = None,
         fact_store: Optional[facts.FactStore] = None,
-        **format_kwargs
+        passage_store: Optional[passages.PassageStore] = None,
+        **format_kwargs,
     ):
         self.model = model
         self.map_prompt = map_prompt
         self.example_instructions = example_instructions
         self.fact_store = fact_store
+        self.passage_store = passage_store
         self.format_kwargs = format_kwargs
 
     def _extract(self, prompt: str, url: str, chunks: List[str]) -> List[facts.Fact]:
@@ -74,10 +75,13 @@ class ReadLinkWrapper:
 
     def run(self, query: str) -> str:
         query = query.strip()
-        if query.endswith(".pdf"):
+        if query.lower().endswith(".pdf") and "jina" not in link_scraping.fetchers():
+            # Only Jina Reader converts PDFs to text.
             return "Cannot read links that end in pdf"
         try:
-            chunks = chunk_and_strip_html(scrape_text(query), CHUNK_SIZE)
+            _, chunks = link_scraping.fetch_page_chunks(query, CHUNK_SIZE)
+            if self.passage_store is not None:
+                self.passage_store.add_page(query, chunks)
             format_args = {**self.format_kwargs, "link": query, "example_instructions": self.example_instructions}
             page_facts = self._extract(self.map_prompt.format(**format_args), query, chunks)
         except Exception as e:

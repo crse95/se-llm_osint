@@ -25,3 +25,13 @@ def get_default_llm() -> LLMModel:
 def invoke_cached(prompt: str, model: LLMModel) -> str:
     """One LLM call, cached by prompt and model settings with no expiry."""
     return model.invoke(prompt).content
+
+
+# Embeddings for the passage store (retrieval for --ask).
+default_embedding_options = dict(model="text-embedding-3-small", chunk_size=256, max_retries=10)
+
+
+def get_default_embeddings():
+    from langchain_openai import OpenAIEmbeddings
+
+    return OpenAIEmbeddings(**default_embedding_options)
