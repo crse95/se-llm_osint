@@ -23,9 +23,7 @@ Guidelines:
 * Only once you have gathered enough information, respond with a thorough write-up of everything you found."""
 
 
-def build_web_agent(
-    tools: List[Tool], memory: Optional[BaseChatMemory] = None, **custom_agent_kwargs
-) -> AgentExecutor:
+def build_web_agent(tools: List[Tool], memory: Optional[BaseChatMemory] = None, **custom_agent_kwargs) -> AgentExecutor:
     if memory is None:
         memory = ConversationBufferMemory(
             memory_key="chat_history", return_messages=True, input_key="input", output_key="output"
@@ -45,6 +43,8 @@ def build_web_agent(
         memory=memory,
         verbose=False,
         handle_parsing_errors=True,
+        # For run_chain_with_retries: keep the tool results if the step limit ends the run.
+        return_intermediate_steps=True,
         max_iterations=DEFAULT_MAX_ITERATIONS,
     )
     executor_kwargs.update(custom_agent_kwargs)
