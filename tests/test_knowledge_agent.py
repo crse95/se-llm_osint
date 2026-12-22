@@ -68,3 +68,47 @@ def test_topic_list_is_capped():
         name="x",
     )
     assert len(log) == 1 + 4
+
+
+def test_run_chain_salvages_observations_on_max_iterations():
+    class _MaxIterAgent:
+        def invoke(self, kwargs):
+            return {
+                "output": "Agent stopped due to max iterations.",
+                "intermediate_steps": [("search", "obs one"), ("search", "obs two")],
+            }
+
+    out = knowledge_agent.run_chain_with_retries(_MaxIterAgent(), retries=2, input="x")
+    assert out == "obs one\n\nobs two"
+
+
+def test_run_chain_keeps_output_when_not_max_iterations():
+    class _Agent:
+        def invoke(self, kwargs):
+            return {"output": "final summary", "intermediate_steps": [("search", "obs")]}
+
+    assert knowledge_agent.run_chain_with_retries(_Agent(), retries=2, input="x") == "final summary"
+
+
+def test_deep_dive_list_content_is_flattened():
+    log, lock = [], threading.Lock()
+    model = _Model([{"type": "thinking", "thinking": "hmm"}, {"type": "text", "text": "1. A\n2. B"}])
+    chunks = knowledge_agent.run_knowledge_agent(
+        "find x",
+        build_web_agent_func=lambda: _Agent(log, lock),
+        deep_dive_topics=2,
+        deep_dive_rounds=1,
+        model=model,
+        name="x",
+    )
+    # 1 initial agent + 2 deep dive agents: the chunked content was parsed.
+    assert len(log) == 3
+    assert [c.split(":", 1)[1] for c in chunks[1:]] == ["For now, specifically ONLY look into: " + t for t in "AB"]
+
+
+def test_chunked_agent_output_is_flattened():
+    class _Chunked:
+        def invoke(self, kwargs):
+            return {"output": [{"type": "thinking"}, {"type": "text", "text": "done"}]}
+
+    assert knowledge_agent.run_chain_with_retries(_Chunked(), 1, input="x") == "done"

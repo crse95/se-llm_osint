@@ -104,6 +104,10 @@ def _key_part(arg):
         return {str(k): _key_part(v) for k, v in sorted(arg.items(), key=lambda kv: str(kv[0]))}
     if hasattr(arg, "invoke") and any(hasattr(arg, a) for a in _MODEL_KEY_ATTRS):
         settings = {a: getattr(arg, a) for a in _MODEL_KEY_ATTRS if hasattr(arg, a)}
+        # The Mistral client has no reasoning_effort field; it is in model_kwargs.
+        # An empty dict is left out, so existing cache keys stay valid.
+        if getattr(arg, "model_kwargs", None):
+            settings["model_kwargs"] = arg.model_kwargs
         return {"__model__": type(arg).__name__, **{k: _key_part(v) for k, v in settings.items()}}
     return _SKIP
 
