@@ -18,8 +18,8 @@ This document is for developers who run or change llm_osint. You must know Pytho
 | --- | --- |
 | Package version | 0.0.1 |
 | Tested with | Python 3.13 |
-| Main dependencies | langchain 0.3 (below 1.0), langchain-openai, langchain-community, requests, beautifulsoup4 |
-| Paid services | OpenAI, Serper or Keenable, ScrapingBee. Jina Reader is optional (free with a low rate limit). |
+| Main dependencies | langchain 0.3 (below 1.0), langchain-openai, langchain-community, langchain-mistralai, ddgs, requests, beautifulsoup4 |
+| Paid services | A model provider (OpenAI or Mistral), a search provider (Serper, Keenable, Kagi, or the free DuckDuckGo), and optional fetch services (ScrapingBee, Firecrawl). Jina Reader is free with a low rate limit. |
 
 ## Privacy and data protection
 
@@ -65,7 +65,12 @@ Procedure:
 3. Optional: To search with [Keenable](https://docs.keenable.ai) and not with Serper, set `LLM_OSINT_SEARCH_PROVIDER=keenable` and `KEENABLE_API_KEY=`.
 4. Optional: To keep the cache in a different folder, set `LLM_OSINT_CACHE_DIR=`.
 5. Optional: To get a higher rate limit at Jina Reader, set `JINA_API_KEY=`. Without a key, Jina Reader accepts 20 requests per minute. With a free key, it accepts 500 requests per minute.
-6. Optional: To change the page fetchers, set `LLM_OSINT_FETCHERS`. The default is `jina,scrapingbee`. To use only ScrapingBee, set `LLM_OSINT_FETCHERS=scrapingbee`.
+6. Optional: To change the page fetchers, set `LLM_OSINT_FETCHERS`. The default is `jina,scrapingbee`. To use only ScrapingBee, set `LLM_OSINT_FETCHERS=scrapingbee`. To use Firecrawl, add `firecrawl` to the list, for example `jina,firecrawl`, and set `FIRECRAWL_API_KEY=`.
+7. Optional: To use a different search provider, set `LLM_OSINT_SEARCH_PROVIDER`:
+   - `kagi`: set `KAGI_API_KEY=`.
+   - `duckduckgo`: no key is necessary. DuckDuckGo limits the request rate, thus searches can fail.
+8. Optional: To use the models on the Mistral platform and not OpenAI, set `LLM_OSINT_LLM_PROVIDER=mistral` or `glm`, and set `MISTRAL_API_KEY=`. `OPENAI_API_KEY` is then not necessary. To change the models, set `LLM_OSINT_LLM_MODEL` and `LLM_OSINT_LLM_FAST_MODEL`.
+9. Optional: To change the reasoning effort of the main model, set `LLM_OSINT_REASONING_EFFORT` to `low`, `high` or `max`. The provider must accept the value. The default is `high` for OpenAI. For the Mistral platform, the default sends no value.
 
 Result: `llm-osint --help` shows the options. `python -m llm_osint` and `python examples/person_lookup.py` do the same.
 
@@ -454,8 +459,9 @@ The first version sent a request with `requests.get()` and gave the raw HTML to 
 
 1. [Jina Reader](https://jina.ai/reader) (`jina`) gives the page as Markdown. Markdown has no tags, scripts or styles. Thus a page has fewer tokens and fewer chunks. Jina Reader also reads PDF files.
 2. ScrapingBee (`scrapingbee`) gives the raw HTML. ScrapingBee gets past most bot detection.
+3. [Firecrawl](https://firecrawl.dev) (`firecrawl`) gives the page as Markdown. It is not in the default list. It also reads PDF files.
 
-If a fetcher fails, or if Jina Reader gives less than 200 characters, `read_link` uses the next fetcher.
+If a fetcher fails, or if Jina Reader or Firecrawl gives less than 200 characters, `read_link` uses the next fetcher.
 
 #### Chunk and extract
 
@@ -501,7 +507,7 @@ Limits:
 The verified facts do not contain all details of a page. Thus `--ask` also gets page text:
 
 1. `read_link` divides the text of each page into passages of a maximum of 1,200 characters. The run keeps the passages with their source URL in the cache database.
-2. `--ask` calculates an embedding for each new passage with `text-embedding-3-small`. The database keeps the embeddings. A new embedding model calculates them again.
+2. `--ask` calculates an embedding for each new passage with `text-embedding-3-small`, or with `mistral-embed` for the providers `mistral` and `glm`. The database keeps the embeddings. A new embedding model calculates them again.
 3. `--ask` calculates an embedding for the question. It finds the passages with the highest cosine similarity. A maximum of 3 passages come from one page.
 4. The prompt contains the verified facts and the passages. Each passage has its source URL. The answer cites the URLs.
 
@@ -518,8 +524,8 @@ All runs use the same cache. The working directory has no effect. The values are
 
 | Data | Storage time |
 | --- | --- |
-| Search results (Serper, Keenable) | 7 days |
-| Pages from Jina Reader and ScrapingBee | 30 days |
+| Search results | 7 days |
+| Pages from Jina Reader, ScrapingBee and Firecrawl | 30 days |
 | LLM replies (extraction, verification, `--ask`) | No limit. The key contains the prompt, the model name and the model settings. A reply from one model is never used for a different model. |
 
 llm_osint also keeps the facts of each subject in the database. The subject is the name and the `--anchor` text.
@@ -550,7 +556,8 @@ To delete the stored facts too, delete the file `cache.sqlite3`.
 | `Did not find serper_api_key, please add an environment variable SERPER_API_KEY` | `SERPER_API_KEY` is not set. | Set `SERPER_API_KEY`. |
 | `Missing credentials. Please pass an api_key ... or set the OPENAI_API_KEY ... environment variable.` | `OPENAI_API_KEY` is not set. | Set `OPENAI_API_KEY`. |
 | `KEENABLE_API_KEY is not set` | The search provider is Keenable, but `KEENABLE_API_KEY` is not set. | Set `KEENABLE_API_KEY`, or remove `LLM_OSINT_SEARCH_PROVIDER`. |
-| `Unknown search provider '...'; use 'serper' or 'keenable'` | `LLM_OSINT_SEARCH_PROVIDER` has a wrong value. | Set it to `serper` or `keenable`. |
+| `LLM_OSINT_SEARCH_PROVIDER='...' is not known.` | `LLM_OSINT_SEARCH_PROVIDER` has a wrong value. | Set it to `serper`, `keenable`, `kagi` or `duckduckgo`. |
+| `LLM_OSINT_LLM_PROVIDER='...' is not known.` | `LLM_OSINT_LLM_PROVIDER` has a wrong value. | Set it to `openai`, `mistral` or `glm`. |
 | `No module named 'langchain.utilities'` | langchain 1.0 or newer is installed. | Run `pip install -r requirements.txt`. |
 | `Could not read '<URL>': jina: ...; scrapingbee: ...` | No fetcher could get the page. The message shows the error of each fetcher. The web agent tries a different link. | If all pages fail: set `SCRAPINGBEE_API_KEY`. If Jina Reader shows `429`, set `JINA_API_KEY`. |
 | `The model returned no topic list. Deep-dive rounds stop here.` | The model returned no topic list. The command stops the deep-dive rounds. | Run the command again with `--refresh`. |
@@ -574,11 +581,11 @@ The cache decreases the cost of repeated work. A second run for the same subject
 
 | Use | Model | Model parameters |
 | --- | --- | --- |
-| Web agents, verification, `--ask` | `gpt-5.5` | `reasoning_effort="high"` |
-| Extraction in `read_link` | `gpt-5.4-mini` | default |
-| Passage embeddings for `--ask` | `text-embedding-3-small` | default |
+| Web agents, verification, `--ask` | `gpt-5.5` (`mistral`: `mistral-large-latest`, `glm`: `zai-glm-5-3`) | `reasoning_effort="high"` for OpenAI |
+| Extraction in `read_link` | `gpt-5.4-mini` (`mistral`: `mistral-small-latest`, `glm`: `zai-glm-5-3-flash`) | default |
+| Passage embeddings for `--ask` | `text-embedding-3-small` (`mistral`, `glm`: `mistral-embed`) | default |
 
-To change the models, edit `llm_osint/llm.py`.
+To change the OpenAI models, edit `llm_osint/llm.py`.
 
 ## Run the tests
 

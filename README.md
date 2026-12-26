@@ -18,8 +18,8 @@ Dieses Dokument richtet sich an Entwickler, die llm_osint ausführen oder änder
 | --- | --- |
 | Paketversion | 0.0.1 |
 | Getestet mit | Python 3.13 |
-| Wichtigste Abhängigkeiten | langchain 0.3 (unter 1.0), langchain-openai, langchain-community, requests, beautifulsoup4 |
-| Kostenpflichtige Dienste | OpenAI, Serper oder Keenable, ScrapingBee. Jina Reader ist optional (kostenlos mit niedrigem Ratenlimit). |
+| Wichtigste Abhängigkeiten | langchain 0.3 (unter 1.0), langchain-openai, langchain-community, langchain-mistralai, ddgs, requests, beautifulsoup4 |
+| Kostenpflichtige Dienste | Ein Modellanbieter (OpenAI oder Mistral), ein Suchanbieter (Serper, Keenable, Kagi oder das kostenlose DuckDuckGo) und optionale Abrufdienste (ScrapingBee, Firecrawl). Jina Reader ist mit niedrigem Ratenlimit kostenlos. |
 
 ## Datenschutz
 
@@ -65,7 +65,12 @@ Vorgehen:
 3. Optional: Wenn Sie mit [Keenable](https://docs.keenable.ai) statt mit Serper suchen wollen, setzen Sie `LLM_OSINT_SEARCH_PROVIDER=keenable` und `KEENABLE_API_KEY=`.
 4. Optional: Wenn der Cache in einem anderen Ordner liegen soll, setzen Sie `LLM_OSINT_CACHE_DIR=`.
 5. Optional: Wenn Sie ein höheres Ratenlimit bei Jina Reader brauchen, setzen Sie `JINA_API_KEY=`. Ohne Schlüssel nimmt Jina Reader 20 Anfragen pro Minute an. Mit einem kostenlosen Schlüssel nimmt Jina Reader 500 Anfragen pro Minute an.
-6. Optional: Wenn Sie andere Dienste zum Abrufen der Seiten wollen, setzen Sie `LLM_OSINT_FETCHERS`. Der Standardwert ist `jina,scrapingbee`. Wenn Sie nur ScrapingBee nutzen wollen, setzen Sie `LLM_OSINT_FETCHERS=scrapingbee`.
+6. Optional: Wenn Sie andere Dienste zum Abrufen der Seiten wollen, setzen Sie `LLM_OSINT_FETCHERS`. Der Standardwert ist `jina,scrapingbee`. Wenn Sie nur ScrapingBee nutzen wollen, setzen Sie `LLM_OSINT_FETCHERS=scrapingbee`. Wenn Sie Firecrawl nutzen wollen, ergänzen Sie `firecrawl` in der Liste, zum Beispiel `jina,firecrawl`, und setzen Sie `FIRECRAWL_API_KEY=`.
+7. Optional: Wenn Sie einen anderen Suchanbieter wollen, setzen Sie `LLM_OSINT_SEARCH_PROVIDER`:
+   - `kagi`: Setzen Sie `KAGI_API_KEY=`.
+   - `duckduckgo`: Ein Schlüssel ist nicht nötig. DuckDuckGo begrenzt die Anfragerate, daher können Suchen fehlschlagen.
+8. Optional: Wenn Sie die Modelle der Mistral-Plattform statt OpenAI nutzen wollen, setzen Sie `LLM_OSINT_LLM_PROVIDER=mistral` oder `glm` und `MISTRAL_API_KEY=`. `OPENAI_API_KEY` ist dann nicht nötig. Die Modelle ändern Sie mit `LLM_OSINT_LLM_MODEL` und `LLM_OSINT_LLM_FAST_MODEL`.
+9. Optional: Wenn Sie den Denkaufwand (reasoning effort) des Hauptmodells ändern wollen, setzen Sie `LLM_OSINT_REASONING_EFFORT` auf `low`, `high` oder `max`. Der Anbieter muss den Wert annehmen. Der Standardwert ist `high` für OpenAI. Für die Mistral-Plattform sendet der Standard keinen Wert.
 
 Ergebnis: `llm-osint --help` zeigt die Optionen. `python -m llm_osint` und `python examples/person_lookup.py` haben dieselbe Funktion.
 
@@ -216,8 +221,9 @@ Die erste Version holte die Seite mit `requests.get()` und gab das rohe HTML an 
 
 1. [Jina Reader](https://jina.ai/reader) (`jina`) liefert die Seite als Markdown. Markdown enthält keine Tags, Skripte oder Stile. Deshalb hat eine Seite weniger Tokens und weniger Abschnitte. Jina Reader liest auch PDF-Dateien.
 2. ScrapingBee (`scrapingbee`) liefert das rohe HTML. ScrapingBee umgeht die meisten Bot-Sperren.
+3. [Firecrawl](https://firecrawl.dev) (`firecrawl`) liefert die Seite als Markdown. Der Dienst steht nicht in der Standardliste. Er liest auch PDF-Dateien.
 
-Wenn ein Dienst scheitert oder Jina Reader weniger als 200 Zeichen liefert, nutzt `read_link` den nächsten Dienst.
+Wenn ein Dienst scheitert oder Jina Reader oder Firecrawl weniger als 200 Zeichen liefert, nutzt `read_link` den nächsten Dienst.
 
 #### Abschnitte bilden und Angaben entnehmen
 
@@ -263,7 +269,7 @@ Grenzen:
 Die geprüften Angaben enthalten nicht alle Details einer Seite. Deshalb erhält `--ask` auch Seitentext:
 
 1. `read_link` teilt den Text jeder Seite in Passagen mit höchstens 1200 Zeichen. Der Lauf speichert die Passagen mit ihrer Quell-URL in der Cache-Datenbank.
-2. `--ask` berechnet für jede neue Passage ein Embedding mit `text-embedding-3-small`. Die Datenbank speichert die Embeddings. Ein neues Embedding-Modell berechnet sie neu.
+2. `--ask` berechnet für jede neue Passage ein Embedding mit `text-embedding-3-small`, bei den Anbietern `mistral` und `glm` mit `mistral-embed`. Die Datenbank speichert die Embeddings. Ein neues Embedding-Modell berechnet sie neu.
 3. `--ask` berechnet ein Embedding für die Frage. Es sucht die Passagen mit der höchsten Kosinus-Ähnlichkeit. Höchstens 3 Passagen stammen von einer Seite.
 4. Der Prompt enthält die geprüften Angaben und die Passagen. Jede Passage hat ihre Quell-URL. Die Antwort nennt die URLs.
 
@@ -280,8 +286,8 @@ Alle Läufe nutzen denselben Cache. Das Arbeitsverzeichnis spielt keine Rolle. D
 
 | Daten | Speicherdauer |
 | --- | --- |
-| Suchergebnisse (Serper, Keenable) | 7 Tage |
-| Seiten von Jina Reader und ScrapingBee | 30 Tage |
+| Suchergebnisse | 7 Tage |
+| Seiten von Jina Reader, ScrapingBee und Firecrawl | 30 Tage |
 | LLM-Antworten (Extraktion, Prüfung, `--ask`) | Unbegrenzt. Der Schlüssel enthält den Prompt, den Modellnamen und die Modelleinstellungen. Der Cache gibt die Antwort eines Modells nie für ein anderes Modell zurück. |
 
 llm_osint speichert in der Datenbank auch die Angaben jedes Subjekts. Das Subjekt ist der Name zusammen mit dem Text von `--anchor`.
@@ -312,7 +318,8 @@ Löschen Sie die Datei `cache.sqlite3`, wenn Sie auch die gespeicherten Angaben 
 | `Did not find serper_api_key, please add an environment variable SERPER_API_KEY` | `SERPER_API_KEY` ist nicht gesetzt. | Setzen Sie `SERPER_API_KEY`. |
 | `Missing credentials. Please pass an api_key ... or set the OPENAI_API_KEY ... environment variable.` | `OPENAI_API_KEY` ist nicht gesetzt. | Setzen Sie `OPENAI_API_KEY`. |
 | `KEENABLE_API_KEY is not set` | Der Suchanbieter ist Keenable, aber `KEENABLE_API_KEY` ist nicht gesetzt. | Setzen Sie `KEENABLE_API_KEY` oder entfernen Sie `LLM_OSINT_SEARCH_PROVIDER`. |
-| `Unknown search provider '...'; use 'serper' or 'keenable'` | `LLM_OSINT_SEARCH_PROVIDER` hat einen falschen Wert. | Setzen Sie den Wert auf `serper` oder `keenable`. |
+| `LLM_OSINT_SEARCH_PROVIDER='...' is not known.` | `LLM_OSINT_SEARCH_PROVIDER` hat einen falschen Wert. | Setzen Sie den Wert auf `serper`, `keenable`, `kagi` oder `duckduckgo`. |
+| `LLM_OSINT_LLM_PROVIDER='...' is not known.` | `LLM_OSINT_LLM_PROVIDER` hat einen falschen Wert. | Setzen Sie den Wert auf `openai`, `mistral` oder `glm`. |
 | `No module named 'langchain.utilities'` | langchain 1.0 oder neuer ist installiert. | Führen Sie `pip install -r requirements.txt` aus. |
 | `Could not read '<URL>': jina: ...; scrapingbee: ...` | Kein Dienst konnte die Seite abrufen. Die Meldung zeigt den Fehler jedes Diensts. Der Web-Agent versucht einen anderen Link. | Wenn alle Seiten scheitern: Setzen Sie `SCRAPINGBEE_API_KEY`. Wenn Jina Reader `429` meldet: Setzen Sie `JINA_API_KEY`. |
 | `The model returned no topic list. Deep-dive rounds stop here.` | Das Modell hat keine Themenliste zurückgegeben. Der Befehl beendet die Vertiefungsrunden. | Starten Sie den Befehl erneut mit `--refresh`. |
@@ -336,11 +343,11 @@ Der Cache senkt die Kosten wiederholter Arbeit. Ein zweiter Lauf für dasselbe S
 
 | Zweck | Modell | Modellparameter |
 | --- | --- | --- |
-| Web-Agenten, Prüfung, `--ask` | `gpt-5.5` | `reasoning_effort="high"` |
-| Extraktion in `read_link` | `gpt-5.4-mini` | Standard |
-| Passagen-Embeddings für `--ask` | `text-embedding-3-small` | Standard |
+| Web-Agenten, Prüfung, `--ask` | `gpt-5.5` (`mistral`: `mistral-large-latest`, `glm`: `zai-glm-5-3`) | `reasoning_effort="high"` bei OpenAI |
+| Extraktion in `read_link` | `gpt-5.4-mini` (`mistral`: `mistral-small-latest`, `glm`: `zai-glm-5-3-flash`) | Standard |
+| Passagen-Embeddings für `--ask` | `text-embedding-3-small` (`mistral`, `glm`: `mistral-embed`) | Standard |
 
-Ändern Sie die Modelle in der Datei `llm_osint/llm.py`.
+Ändern Sie die OpenAI-Modelle in der Datei `llm_osint/llm.py`.
 
 ## Tests ausführen
 

@@ -17,6 +17,7 @@ JINA_READER_URL = "https://r.jina.ai/"
 JINA_PAGE_TIMEOUT = 30
 # Markdown shorter than this is likely a block page or an empty JS shell.
 MIN_MARKDOWN_CHARS = 200
+FIRECRAWL_SCRAPE_URL = "https://api.firecrawl.dev/v2/scrape"
 # Order in which read_link tries the fetchers. Set LLM_OSINT_FETCHERS to change it.
 DEFAULT_FETCHERS = "jina,scrapingbee"
 
@@ -24,15 +25,15 @@ _JINA_HEADER = re.compile(r"^(Title|URL Source|Published Time|Warning|Markdown C
 _MD_HEADING = re.compile(r"^#{1,6}\s")
 
 
-def _get_with_retries(retries: int, **request_kwargs) -> str:
-    """GET with retries. Raises on network errors and HTTP error codes, so an error
+def _request_with_retries(retries: int, send, **request_kwargs) -> requests.Response:
+    """Call `send` (requests.get or requests.post) with retries. Raises on network errors and HTTP error codes, so an error
     page is never parsed as content or cached. Client errors (4xx, except 429) are
     not retried."""
     for attempt in range(retries + 1):
         try:
-            resp = requests.get(**request_kwargs)
+            resp = send(**request_kwargs)
             resp.raise_for_status()
-            return resp.text
+            return resp
         except requests.RequestException as e:
             status = getattr(getattr(e, "response", None), "status_code", None)
             if attempt == retries or (status is not None and 400 <= status < 500 and status != 429):
@@ -43,8 +44,9 @@ def _get_with_retries(retries: int, **request_kwargs) -> str:
 @cache_utils.cache_func(ttl=30 * cache_utils.DAY)
 def scrape_text(url: str, retries: int = 2) -> str:
     """Fetch the raw HTML of `url` through ScrapingBee."""
-    return _get_with_retries(
+    return _request_with_retries(
         retries,
+        requests.get,
         url="https://app.scrapingbee.com/api/v1/",
         params={
             "api_key": os.environ["SCRAPINGBEE_API_KEY"],
@@ -53,7 +55,7 @@ def scrape_text(url: str, retries: int = 2) -> str:
             "country_code": "us",
         },
         timeout=SCRAPE_TIMEOUT,
-    )
+    ).text
 
 
 @cache_utils.cache_func(ttl=30 * cache_utils.DAY)
@@ -67,8 +69,26 @@ def fetch_markdown(url: str, retries: int = 1) -> str:
     }
     if os.environ.get("JINA_API_KEY"):
         headers["Authorization"] = f"Bearer {os.environ['JINA_API_KEY']}"
-    text = _get_with_retries(retries, url=JINA_READER_URL + url, headers=headers, timeout=SCRAPE_TIMEOUT)
+    text = _request_with_retries(
+        retries, requests.get, url=JINA_READER_URL + url, headers=headers, timeout=SCRAPE_TIMEOUT
+    ).text
     return _JINA_HEADER.sub("", text).strip()
+
+
+@cache_utils.cache_func(ttl=30 * cache_utils.DAY)
+def fetch_firecrawl(url: str, retries: int = 1) -> str:
+    """Fetch `url` as Markdown through Firecrawl. Needs FIRECRAWL_API_KEY."""
+    data = _request_with_retries(
+        retries,
+        requests.post,
+        url=FIRECRAWL_SCRAPE_URL,
+        headers={"Authorization": f"Bearer {os.environ['FIRECRAWL_API_KEY']}"},
+        json={"url": url, "formats": ["markdown"]},
+        timeout=SCRAPE_TIMEOUT,
+    ).json()
+    if not data.get("success"):
+        raise RuntimeError(data.get("error") or f"Firecrawl scrape failed for {url}")
+    return data["data"]["markdown"].strip()
 
 
 def fetchers() -> List[str]:
@@ -86,8 +106,10 @@ def fetch_page_chunks(url: str, max_size: int) -> Tuple[str, List[str]]:
     errors = []
     for name in fetchers():
         try:
-            if name == "jina":
-                markdown = fetch_markdown(url)
+            if name in ("jina", "firecrawl"):
+                if name == "firecrawl" and not os.environ.get("FIRECRAWL_API_KEY"):
+                    raise ValueError("FIRECRAWL_API_KEY is not set")
+                markdown = fetch_markdown(url) if name == "jina" else fetch_firecrawl(url)
                 if len(markdown) < MIN_MARKDOWN_CHARS:
                     raise ValueError(f"only {len(markdown)} chars of Markdown")
                 return name, chunk_markdown(markdown, max_size)

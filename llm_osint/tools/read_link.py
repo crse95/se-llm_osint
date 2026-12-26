@@ -75,8 +75,8 @@ class ReadLinkWrapper:
 
     def run(self, query: str) -> str:
         query = query.strip()
-        if query.lower().endswith(".pdf") and "jina" not in link_scraping.fetchers():
-            # Only Jina Reader converts PDFs to text.
+        if query.lower().endswith(".pdf") and not {"jina", "firecrawl"} & set(link_scraping.fetchers()):
+            # Only Jina Reader and Firecrawl convert PDFs to text.
             return "Cannot read links that end in pdf"
         try:
             _, chunks = link_scraping.fetch_page_chunks(query, CHUNK_SIZE)

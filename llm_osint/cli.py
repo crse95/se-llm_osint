@@ -141,20 +141,36 @@ def answer_with_passages(subject, report, question, n_passages=12, model=None):
     return llm.invoke_cached(prompt, model), found
 
 
+# The API key that each provider needs. None: no key.
+LLM_KEYS = {"openai": "OPENAI_API_KEY", "mistral": "MISTRAL_API_KEY", "glm": "MISTRAL_API_KEY"}
+SEARCH_KEYS = {"serper": "SERPER_API_KEY", "keenable": "KEENABLE_API_KEY", "kagi": "KAGI_API_KEY", "duckduckgo": None}
+FETCHER_KEYS = {"jina": None, "firecrawl": "FIRECRAWL_API_KEY", "scrapingbee": "SCRAPINGBEE_API_KEY"}
+
+
+def _choices(names):
+    return ", ".join(f"'{n}'" for n in names)
+
+
 def missing_settings():
     """Problems with the environment that stop a run, as readable messages."""
     problems = []
-    if not os.environ.get("OPENAI_API_KEY"):
-        problems.append("OPENAI_API_KEY is not set. The language models need it.")
+    llm_name = llm.llm_provider()
+    llm_key = LLM_KEYS.get(llm_name)
+    if llm_key is None:
+        problems.append(f"LLM_OSINT_LLM_PROVIDER={llm_name!r} is not known. Use {_choices(LLM_KEYS)}.")
+    elif not os.environ.get(llm_key):
+        problems.append(f"{llm_key} is not set. The language models need it.")
     provider = (os.environ.get("LLM_OSINT_SEARCH_PROVIDER") or "serper").lower()
-    key = {"serper": "SERPER_API_KEY", "keenable": "KEENABLE_API_KEY"}.get(provider)
-    if key is None:
-        problems.append(f"LLM_OSINT_SEARCH_PROVIDER={provider!r} is not known. Use 'serper' or 'keenable'.")
-    elif not os.environ.get(key):
+    key = SEARCH_KEYS.get(provider)
+    if provider not in SEARCH_KEYS:
+        problems.append(f"LLM_OSINT_SEARCH_PROVIDER={provider!r} is not known. Use {_choices(SEARCH_KEYS)}.")
+    elif key and not os.environ.get(key):
         problems.append(f"{key} is not set. The search provider '{provider}' needs it.")
     fetchers = link_scraping.fetchers()
-    if "jina" not in fetchers and not os.environ.get("SCRAPINGBEE_API_KEY"):
-        problems.append("No page fetcher can run. Set SCRAPINGBEE_API_KEY, or add 'jina' to LLM_OSINT_FETCHERS.")
+    if not any(name in fetchers and (key is None or os.environ.get(key)) for name, key in FETCHER_KEYS.items()):
+        needed = [key for name, key in FETCHER_KEYS.items() if name in fetchers and key]
+        hint = f"Set {' or '.join(needed)}, or add" if needed else "Add"
+        problems.append(f"No page fetcher can run. {hint} 'jina' to LLM_OSINT_FETCHERS.")
     return problems
 
 
