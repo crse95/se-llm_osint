@@ -21,6 +21,23 @@ Dieses Dokument richtet sich an Entwickler, die llm_osint ausführen oder änder
 | Wichtigste Abhängigkeiten | langchain 0.3 (unter 1.0), langchain-openai, langchain-community, langchain-mistralai, ddgs, requests, beautifulsoup4 |
 | Kostenpflichtige Dienste | Ein Modellanbieter (OpenAI oder Mistral), ein Suchanbieter (Serper, Keenable, Kagi oder das kostenlose DuckDuckGo) und optionale Abrufdienste (ScrapingBee, Firecrawl). Jina Reader ist mit niedrigem Ratenlimit kostenlos. |
 
+## Änderungen gegenüber der ursprünglichen Version
+
+Dieses Repository ist ein Fork von [sshh12/llm_osint](https://github.com/sshh12/llm_osint).
+
+| Bereich | Ursprüngliche Version | Diese Version |
+| --- | --- | --- |
+| Bedienung | Beispielskript `examples/person_lookup.py` | Befehl `llm-osint` mit Eingabeaufforderung für Fragen und lokale Web-UI `llm-osint-web` |
+| Umfang der Recherche | 21 Web-Agenten nacheinander, je 15 Werkzeugaufrufe | 46 Web-Agenten, 5 gleichzeitig, je 30 Werkzeugaufrufe |
+| Angaben | Rohnotizen der Agenten | Jede Angabe hat eine Quell-URL und ein Zitat. llm_osint prüft die Angaben. |
+| Antworten | Aus den Rohnotizen | Aus den geprüften Angaben und passenden Seitenpassagen, mit Quell-URLs |
+| Seitenabruf | ScrapingBee | Jina Reader (Markdown), danach ScrapingBee. Firecrawl ist optional. |
+| Suche | Serper oder Keenable | Zusätzlich Kagi und DuckDuckGo |
+| Modelle | OpenAI | Zusätzlich Mistral und GLM auf der Mistral-Plattform. Einstellbarer Denkaufwand. |
+| Speicher | Datei-Cache | SQLite-Cache und ein Faktenspeicher je Subjekt |
+
+Diese Version behebt außerdem Fehler beim Seitenabruf, im Cache und in der Suche, durch die Daten verloren gingen oder beschädigt wurden.
+
 ## Datenschutz
 
 > **HINWEIS**
@@ -44,7 +61,8 @@ Dieses Dokument richtet sich an Entwickler, die llm_osint ausführen oder änder
 Voraussetzungen:
 
 - Python 3 und `pip` sind installiert.
-- Sie haben je einen API-Schlüssel für OpenAI, Serper und ScrapingBee. Serper und ScrapingBee bieten kostenlose Testzugänge.
+- Sie haben je einen API-Schlüssel für OpenAI und Serper. Serper bietet einen kostenlosen Testzugang.
+- Optional: Sie haben einen API-Schlüssel für ScrapingBee. llm_osint nutzt ScrapingBee, wenn Jina Reader scheitert. ScrapingBee bietet einen kostenlosen Testzugang.
 
 Vorgehen:
 
@@ -324,6 +342,7 @@ Löschen Sie die Datei `cache.sqlite3`, wenn Sie auch die gespeicherten Angaben 
 | `Could not read '<URL>': jina: ...; scrapingbee: ...` | Kein Dienst konnte die Seite abrufen. Die Meldung zeigt den Fehler jedes Diensts. Der Web-Agent versucht einen anderen Link. | Wenn alle Seiten scheitern: Setzen Sie `SCRAPINGBEE_API_KEY`. Wenn Jina Reader `429` meldet: Setzen Sie `JINA_API_KEY`. |
 | `The model returned no topic list. Deep-dive rounds stop here.` | Das Modell hat keine Themenliste zurückgegeben. Der Befehl beendet die Vertiefungsrunden. | Starten Sie den Befehl erneut mit `--refresh`. |
 | `✗ ... is not set.` | Vor dem Lauf fehlt ein API-Schlüssel. Der Befehl startet keine Web-Agenten. | Setzen Sie den genannten Schlüssel. |
+| `✗ No page fetcher can run.` | Kein Dienst in `LLM_OSINT_FETCHERS` hat seinen API-Schlüssel, und `jina` steht nicht in der Liste. | Setzen Sie den genannten Schlüssel oder ergänzen Sie `jina` in `LLM_OSINT_FETCHERS`. |
 
 ## Kosten
 

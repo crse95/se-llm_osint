@@ -21,6 +21,23 @@ This document is for developers who run or change llm_osint. You must know Pytho
 | Main dependencies | langchain 0.3 (below 1.0), langchain-openai, langchain-community, langchain-mistralai, ddgs, requests, beautifulsoup4 |
 | Paid services | A model provider (OpenAI or Mistral), a search provider (Serper, Keenable, Kagi, or the free DuckDuckGo), and optional fetch services (ScrapingBee, Firecrawl). Jina Reader is free with a low rate limit. |
 
+## Changes compared with the original version
+
+This repository is a fork of [sshh12/llm_osint](https://github.com/sshh12/llm_osint).
+
+| Area | Original | This version |
+| --- | --- | --- |
+| Interface | Example script `examples/person_lookup.py` | Command `llm-osint` with a question prompt, and the local web UI `llm-osint-web` |
+| Research scope | 21 web agents, one after the other, 15 tool calls each | 46 web agents, 5 at the same time, 30 tool calls each |
+| Facts | Raw notes of the agents | Each fact has a source URL and a quote. llm_osint verifies the facts. |
+| Answers | From the raw notes | From the verified facts and matching page passages, with source URLs |
+| Page fetch | ScrapingBee | Jina Reader (Markdown), then ScrapingBee. Firecrawl is optional. |
+| Search | Serper or Keenable | Also Kagi and DuckDuckGo |
+| Models | OpenAI | Also Mistral and GLM on the Mistral platform. Adjustable reasoning effort. |
+| Storage | File cache | SQLite cache and a fact store for each subject |
+
+This version also corrects errors in page scraping, cache and search that lost or damaged data.
+
 ## Privacy and data protection
 
 > **NOTICE**
@@ -44,7 +61,8 @@ This document is for developers who run or change llm_osint. You must know Pytho
 Prerequisites:
 
 - Python 3 and `pip`.
-- An API key for OpenAI, Serper and ScrapingBee. Serper and ScrapingBee have free trial plans.
+- An API key for OpenAI and Serper. Serper has a free trial plan.
+- Optional: an API key for ScrapingBee. llm_osint uses ScrapingBee if Jina Reader fails. ScrapingBee has a free trial plan.
 
 Procedure:
 
@@ -562,6 +580,7 @@ To delete the stored facts too, delete the file `cache.sqlite3`.
 | `Could not read '<URL>': jina: ...; scrapingbee: ...` | No fetcher could get the page. The message shows the error of each fetcher. The web agent tries a different link. | If all pages fail: set `SCRAPINGBEE_API_KEY`. If Jina Reader shows `429`, set `JINA_API_KEY`. |
 | `The model returned no topic list. Deep-dive rounds stop here.` | The model returned no topic list. The command stops the deep-dive rounds. | Run the command again with `--refresh`. |
 | `✗ ... is not set.` | An API key is missing before the run. The command starts no web agents. | Set the key that the message names. |
+| `✗ No page fetcher can run.` | No fetcher in `LLM_OSINT_FETCHERS` has its API key, and `jina` is not in the list. | Set the key that the message names, or add `jina` to `LLM_OSINT_FETCHERS`. |
 
 ## Costs
 
